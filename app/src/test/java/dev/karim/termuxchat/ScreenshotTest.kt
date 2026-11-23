@@ -1,0 +1,98 @@
+package dev.karim.termuxchat
+
+import android.app.Application
+import android.graphics.Bitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.test.core.app.ApplicationProvider
+import dev.karim.termuxchat.core.UserButton
+import dev.karim.termuxchat.ui.ChatScreen
+import dev.karim.termuxchat.ui.ChatState
+import dev.karim.termuxchat.ui.Item
+import dev.karim.termuxchat.ui.TermuxChatTheme
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.GraphicsMode.Mode.NATIVE
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(NATIVE)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi")
+class ScreenshotTest {
+    @get:Rule val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+
+    private fun state(): ChatState {
+        val s = ChatState(ApplicationProvider.getApplicationContext<Application>())
+        s.saveButton(UserButton("1", "Update", "pkg update && pkg upgrade", false))
+        s.saveButton(UserButton("2", "Storage", "df -h", false))
+        s.saveButton(UserButton("3", "Ping", "ping -c 3 {host}", false))
+        s.items.add(Item.Command("a", "ls -la", false))
+        s.items.add(Item.Output("b", "total 24\ndrwx------ 5 u0_a210 u0_a210 4096 Nov 23 21:10 .\n-rw------- 1 u0_a210 u0_a210  812 Nov 23 21:09 .bashrc\ndrwx------ 3 u0_a210 u0_a210 4096 Nov 22 18:02 projects", 0, false))
+        s.items.add(Item.Command("c", "cat nothere.txt", false))
+        s.items.add(Item.Output("d", "cat: nothere.txt: No such file or directory", 1, false))
+        s.items.add(Item.Command("e", "nano notes.txt", true))
+        s.items.add(Item.Notice("f", "Opened in a Termux session."))
+        return s
+    }
+
+    private fun shot(name: String) {
+        val views = mutableListOf<android.view.View>()
+        val g = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
+        val f0 = g.javaClass.getDeclaredField("mViews"); f0.isAccessible = true
+        @Suppress("UNCHECKED_CAST") views.addAll(f0.get(g) as List<android.view.View>)
+        val w = rule.activity.window.decorView
+        val bmp = Bitmap.createBitmap(w.width, w.height, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        c.drawColor(android.graphics.Color.BLACK)
+        for (v in views) {
+            if (v.width == 0) continue
+            val save = c.save(); c.translate(v.left.toFloat(), v.top.toFloat()); v.draw(c); c.restoreToCount(save)
+        }
+        val f = File("build/screenshots/$name.png"); f.parentFile!!.mkdirs()
+        f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun chat() {
+        val s = state()
+        rule.setContent { TermuxChatTheme { ChatScreen(s, {}) } }
+        rule.waitForIdle(); shot("chat")
+    }
+
+    @Test fun library() {
+        val s = state()
+        rule.setContent { TermuxChatTheme { ChatScreen(s, {}, initialSheet = true) } }
+        rule.waitForIdle(); shot("library")
+    }
+
+    @Test fun paramDialog() {
+        val s = state()
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { ChatScreen(s, {}) } }
+        rule.onNodeWithText("Ping").performClick(); rule.mainClock.advanceTimeBy(600); shot("param")
+    }
+
+    @Test fun buttonDialog() {
+        val s = state()
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { ChatScreen(s, {}) } }
+        rule.onNodeWithText("+").performClick(); rule.mainClock.advanceTimeBy(600); shot("newbutton")
+    }
+
+    @Test fun confirmDialog() {
+        val s = state()
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { ChatScreen(s, {}) } }
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("rm -rf ~/old-project")
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Run").performClick(); rule.mainClock.advanceTimeBy(600); shot("confirm")
+    }
+}
