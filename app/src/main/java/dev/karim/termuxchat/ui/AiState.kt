@@ -158,11 +158,11 @@ class AiState(app: Application, private val chatFn: (List<Ai.Msg>, Ai.Settings, 
         val ticker = viewModelScope.launch { while (true) { delay(500); elapsedMs = ms(); quietMs = elapsedMs - lastPieceAt } }
         // The network read runs on an IO thread and only hands pieces over a channel.
         // Every change to what is on screen is made here on the main thread.
-        val pieces = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        val pieces = kotlinx.coroutines.channels.Channel<Pair<String, Long>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         val reader = viewModelScope.launch(Dispatchers.IO) {
             val me = this
             try {
-                chatFn(history, st, { me.isActive }, { conn = it }) { pieces.trySend(it) }
+                chatFn(history, st, { me.isActive }, { conn = it }) { pieces.trySend(it to ms()) }
                 pieces.close()
             } catch (e: Throwable) {
                 pieces.close(e)
@@ -170,12 +170,15 @@ class AiState(app: Application, private val chatFn: (List<Ai.Msg>, Ai.Settings, 
         }
         chatJob = viewModelScope.launch {
             try {
-                for (piece in pieces) {
+                var prevRead = 0L
+                for ((piece, readAt) in pieces) {
                     if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) updatesOnMain = false
                     lastPieceAt = ms()
                     val i = messages.lastIndex
                     val m = messages[i]
-                    messages[i] = m.copy(text = m.text + piece, firstMs = m.firstMs ?: ms(), chunks = m.chunks + 1)
+                    messages[i] = m.copy(text = m.text + piece, firstMs = m.firstMs ?: ms(), chunks = m.chunks + 1,
+                        maxReadGapMs = maxOf(m.maxReadGapMs, readAt - prevRead), maxShowLagMs = maxOf(m.maxShowLagMs, ms() - readAt))
+                    prevRead = readAt
                 }
             } catch (e: Throwable) {
                 if (!stopRequested && e !is kotlinx.coroutines.CancellationException) {
