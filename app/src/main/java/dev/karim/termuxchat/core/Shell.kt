@@ -50,9 +50,42 @@ object Session {
     const val MARK = "__TC_CWD__"
     const val HOME = "/data/data/com.termux/files/home"
 
+    const val LOG_DIR = "\$HOME/.cache/termux-chat"
+
     /** Run [command], then report the final folder on a marker line, keeping the command's exit code. */
     fun wrap(command: String): String =
         command + "\n__tc_rc=\$?\nprintf '\\n$MARK%s' \"\$PWD\"\nexit \$__tc_rc"
+
+    /**
+     * Same as [wrap], but the combined output is also copied to a private log file while the command runs,
+     * so the details view can read it. The log is deleted when the command ends; leftovers older than a day
+     * are pruned on the next run. [logId] must be a plain id (letters, digits, dash).
+     */
+    fun wrapLogged(command: String, logId: String): String {
+        require(logId.all { it.isLetterOrDigit() || it == '-' })
+        val f = "$LOG_DIR/$logId.log"
+        return "umask 077; mkdir -p \"$LOG_DIR\"; find \"$LOG_DIR\" -name '*.log' -mtime +1 -delete 2>/dev/null\n" +
+            "( " + wrap(command) + "\n) 2>&1 | tee \"$f\"\n" +
+            "__tc_rc=\${PIPESTATUS[0]}; rm -f \"$f\"\nexit \$__tc_rc"
+    }
+
+    /** Read-only command that prints the log's age in seconds, then its tail. Prints "nolog" if there is none. */
+    fun pollCommand(logId: String): String {
+        require(logId.all { it.isLetterOrDigit() || it == '-' })
+        val f = "$LOG_DIR/$logId.log"
+        return "f=\"$f\"; if [ -f \"\$f\" ]; then echo \"age=\$(( \$(date +%s) - \$(stat -c %Y \"\$f\") ))\"; tail -c 3000 \"\$f\"; else echo nolog; fi"
+    }
+
+    /** Turn a poll reply into (secondsSinceLastOutput, readable tail), or null when there is no log. */
+    fun parsePoll(stdout: String): Pair<Long?, String>? {
+        val first = stdout.substringBefore('\n').trim()
+        if (first == "nolog" || !first.startsWith("age=")) return null
+        val age = first.removePrefix("age=").toLongOrNull()
+        val body = stdout.substringAfter('\n', "")
+        val clean = Shell.stripAnsi(body.replace("\r\n", "\n").replace('\r', '\n'))
+        val noMark = split(clean).first
+        return age to noMark.lines().filter { it.isNotBlank() }.takeLast(40).joinToString("\n")
+    }
 
     /** Split the marker line off the output. Returns the visible output and the new folder, if present. */
     fun split(stdout: String): Pair<String, String?> {
