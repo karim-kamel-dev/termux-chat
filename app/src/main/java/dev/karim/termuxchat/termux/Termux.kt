@@ -30,6 +30,7 @@ enum class Reason { TERMUX_MISSING, PERMISSION, REFUSED }
 object TermuxResults {
     private val _flow = MutableSharedFlow<TermuxResult>(extraBufferCapacity = 64)
     val flow: SharedFlow<TermuxResult> = _flow
+    fun hasCollectors(): Boolean = _flow.subscriptionCount.value > 0
     fun publish(r: TermuxResult) {
         _flow.tryEmit(r)
     }
@@ -54,18 +55,18 @@ object TermuxRunner {
         ContextCompat.checkSelfPermission(context, PERMISSION) == PackageManager.PERMISSION_GRANTED
 
     /** Build the RUN_COMMAND intent. Pure apart from reading the id; exposed for tests. */
-    fun buildIntent(command: String, terminal: Boolean, resultIntent: PendingIntent?, cwd: String = HOME): Intent =
+    fun buildIntent(command: String, terminal: Boolean, resultIntent: PendingIntent?, cwd: String = HOME, logId: String? = null): Intent =
         Intent(ACTION).apply {
             setClassName(PACKAGE, SERVICE)
             putExtra("com.termux.RUN_COMMAND_PATH", BASH)
-            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", if (terminal) command else Session.wrap(command)))
+            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", if (terminal) command else if (logId != null) Session.wrapLogged(command, logId) else Session.wrap(command)))
             putExtra("com.termux.RUN_COMMAND_WORKDIR", cwd)
             putExtra("com.termux.RUN_COMMAND_BACKGROUND", !terminal)
             if (terminal) putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
             if (resultIntent != null) putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", resultIntent)
         }
 
-    fun run(context: Context, command: String, terminal: Boolean, cwd: String = HOME): Dispatch {
+    fun run(context: Context, command: String, terminal: Boolean, cwd: String = HOME, logged: Boolean = true): Dispatch {
         if (!isInstalled(context)) return Dispatch.Failed(Reason.TERMUX_MISSING, "Termux is not installed.")
         if (!hasPermission(context)) return Dispatch.Failed(Reason.PERMISSION, "Permission to run commands in Termux is not granted.")
         val id = UUID.randomUUID().toString()
@@ -77,7 +78,7 @@ object TermuxRunner {
             (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
         val pending = PendingIntent.getBroadcast(context, id.hashCode(), result, flags)
         return try {
-            context.startService(buildIntent(command, terminal, if (terminal) null else pending, cwd))
+            context.startService(buildIntent(command, terminal, if (terminal) null else pending, cwd, if (logged) id else null))
             Dispatch.Sent(id)
         } catch (e: Throwable) {
             Dispatch.Failed(Reason.REFUSED, e.javaClass.simpleName + ": " + (e.localizedMessage ?: ""))
@@ -91,15 +92,23 @@ class ResultReceiver : BroadcastReceiver() {
         val id = intent.getStringExtra(EXTRA_ID) ?: return
         val b = intent.getBundleExtra("result")
         val errmsg = b?.getString("errmsg")?.takeIf { it.isNotBlank() }
-        TermuxResults.publish(
-            TermuxResult(
-                executionId = id,
-                stdout = b?.getString("stdout").orEmpty(),
-                stderr = b?.getString("stderr").orEmpty(),
-                exitCode = if (b != null && b.containsKey("exitCode")) b.getInt("exitCode") else null,
-                error = errmsg,
-            )
+        val result = TermuxResult(
+            executionId = id,
+            stdout = b?.getString("stdout").orEmpty(),
+            stderr = b?.getString("stderr").orEmpty(),
+            exitCode = if (b != null && b.containsKey("exitCode")) b.getInt("exitCode") else null,
+            error = errmsg,
         )
+        if (TermuxResults.hasCollectors()) {
+            TermuxResults.publish(result)
+        } else {
+            // The chat screen is gone (closed or recreated). Store the result so it shows on next open.
+            val prefs = context.getSharedPreferences("termux_chat", 0)
+            val st = dev.karim.termuxchat.ui.Transcript.load(prefs)
+            if (dev.karim.termuxchat.ui.Transcript.apply(st, result)) {
+                dev.karim.termuxchat.ui.Transcript.save(prefs, st.items, st.pending, st.cwd)
+            }
+        }
     }
 
     companion object {
