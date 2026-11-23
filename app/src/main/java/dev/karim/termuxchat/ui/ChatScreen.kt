@@ -283,7 +283,7 @@ private fun LibrarySheet(
 }
 
 @Composable
-private fun fieldColors() = TextFieldDefaults.colors(
+internal fun fieldColors() = TextFieldDefaults.colors(
     focusedContainerColor = C.bg, unfocusedContainerColor = C.bg,
     focusedTextColor = C.text, unfocusedTextColor = C.text,
     focusedIndicatorColor = C.accent, unfocusedIndicatorColor = C.line,
@@ -297,21 +297,7 @@ private fun ParamDialog(p: Pending, onDismiss: () -> Unit, onRun: (Map<String, S
         onDismissRequest = onDismiss,
         containerColor = C.panel,
         title = { Text(p.title, style = Mono.copy(fontSize = 16.sp)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                p.params.forEach { prm ->
-                    OutlinedTextField(
-                        value = values.value[prm.name].orEmpty(),
-                        onValueChange = { values.value = values.value + (prm.name to it) },
-                        label = { Text(prm.label) },
-                        singleLine = true,
-                        textStyle = Mono,
-                        colors = fieldColors(),
-                    )
-                }
-                Text(Shell.fill(p.template, values.value), style = Mono.copy(color = C.dim, fontSize = 12.sp))
-            }
-        },
+        text = { ParamBody(p, values.value) { values.value = it } },
         confirmButton = { TextButton({ onRun(values.value) }) { Text("Run", color = C.accent) } },
         dismissButton = { TextButton(onDismiss) { Text("Cancel", color = C.dim) } },
     )
@@ -326,18 +312,7 @@ private fun ButtonDialog(b: UserButton, isNew: Boolean, onDismiss: () -> Unit, o
         onDismissRequest = onDismiss,
         containerColor = C.panel,
         title = { Text(if (isNew) "New button" else "Edit button", style = Mono.copy(fontSize = 16.sp)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, textStyle = Mono, colors = fieldColors())
-                OutlinedTextField(cmd, { cmd = it }, label = { Text("Command") }, textStyle = Mono, colors = fieldColors(),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
-                Text("Use {name} in the command to ask for a value each time.", style = Mono.copy(color = C.dim, fontSize = 12.sp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(term, { term = it })
-                    Text("Open in a Termux session", style = Mono.copy(fontSize = 13.sp))
-                }
-            }
-        },
+        text = { ButtonBody(name, cmd, term, { name = it }, { cmd = it }, { term = it }) },
         confirmButton = {
             TextButton(onClick = { onSave(b.copy(name = name.trim(), command = cmd.trim(), terminal = term)) }, enabled = name.isNotBlank() && cmd.isNotBlank()) {
                 Text("Save", color = C.accent)
@@ -361,7 +336,7 @@ private fun HelpDialog(onDismiss: () -> Unit) {
         text = {
             Text(
                 "1. In Termux run:\n" +
-                    "mkdir -p ~/.termux && echo 'allow-external-apps=true' >> ~/.termux/termux.properties && termux-reload-settings\n\n" +
+                    "f=\"\$HOME/.termux/termux.properties\"; mkdir -p \"\$HOME/.termux\"; touch \"\$f\"; if grep -qE '^[#[:space:]]*allow-external-apps' \"\$f\"; then sed -i -E '0,/^[#[:space:]]*allow-external-apps.*/s//allow-external-apps=true/' \"\$f\"; sed -i -E '0,/^allow-external-apps=true\$/!{/^[#[:space:]]*allow-external-apps/d}' \"\$f\"; else echo 'allow-external-apps=true' >> \"\$f\"; fi; termux-reload-settings\n\n" +
                     "2. Allow \"Run commands in Termux\" for this app when asked (or in Android app permissions).\n\n" +
                     "3. Commands run with bash -lc in your home folder. Editors and other interactive programs open a Termux session instead.",
                 style = Mono.copy(fontSize = 13.sp),
@@ -369,4 +344,35 @@ private fun HelpDialog(onDismiss: () -> Unit) {
         },
         confirmButton = { TextButton(onDismiss) { Text("OK", color = C.accent) } },
     )
+}
+
+@Composable
+internal fun ParamBody(p: Pending, values: Map<String, String>, onChange: (Map<String, String>) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        p.params.forEach { prm ->
+            OutlinedTextField(
+                value = values[prm.name].orEmpty(),
+                onValueChange = { onChange(values + (prm.name to it)) },
+                label = { Text(prm.label) },
+                singleLine = true,
+                textStyle = Mono,
+                colors = fieldColors(),
+            )
+        }
+        Text(Shell.fill(p.template, values), style = Mono.copy(color = C.dim, fontSize = 12.sp))
+    }
+}
+
+@Composable
+internal fun ButtonBody(name: String, cmd: String, term: Boolean, onName: (String) -> Unit, onCmd: (String) -> Unit, onTerm: (Boolean) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(name, onName, label = { Text("Name") }, singleLine = true, textStyle = Mono, colors = fieldColors())
+        OutlinedTextField(cmd, onCmd, label = { Text("Command") }, textStyle = Mono, colors = fieldColors(),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
+        Text("Use {name} in the command to ask for a value each time.", style = Mono.copy(color = C.dim, fontSize = 12.sp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(term, onTerm)
+            Text("Open in a Termux session", style = Mono.copy(fontSize = 13.sp))
+        }
+    }
 }
