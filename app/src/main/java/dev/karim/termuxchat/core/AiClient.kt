@@ -35,7 +35,7 @@ object AiClient {
     }
 
     /** Streams the reply; [onText] gets each piece. Throws on failure. [onOpen] hands over the connection so Stop can close it. */
-    fun chat(history: List<Ai.Msg>, isActive: () -> Boolean, onOpen: (HttpURLConnection) -> Unit, onText: (String) -> Unit) {
+    fun chat(history: List<Ai.Msg>, settings: Ai.Settings, isActive: () -> Boolean, onOpen: (HttpURLConnection) -> Unit, onText: (String) -> Unit) {
         val c = open("/v1/chat/completions").apply {
             readTimeout = 180_000
             requestMethod = "POST"
@@ -44,7 +44,7 @@ object AiClient {
         }
         onOpen(c)
         try {
-            c.outputStream.use { it.write(Ai.requestJson(history).toByteArray()) }
+            c.outputStream.use { it.write(Ai.requestJson(history, settings).toByteArray()) }
             val code = c.responseCode
             if (code != 200) error("HTTP $code " + (c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty().take(300)))
             c.inputStream.bufferedReader().use { r ->
