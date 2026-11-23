@@ -101,9 +101,10 @@ fun AiScreen(ai: AiState) {
             Text(Ai.NAME, style = Mono.copy(color = C.accent, fontSize = 15.sp))
             Text("Runs in: llama-server, started through Termux. On this phone only (${Ai.HOST}:${Ai.PORT}).", style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 15.sp))
             Text(
-                if (ai.checking && s == null) "Checking..." else if (s == null) "Not checked yet." else Ai.describe(s),
+                if (ai.checking) "Checking..." else if (s == null) "Not checked yet." else Ai.describe(s),
                 style = Mono.copy(color = if (ready) C.accent else C.text, fontSize = 12.sp, lineHeight = 16.sp),
             )
+            if (ai.lastCheck.isNotBlank()) Text(ai.lastCheck, style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 15.sp))
             if (ai.note.isNotBlank()) Text(ai.note, style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 15.sp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallButton("Check", !ai.checking) { ai.check() }
