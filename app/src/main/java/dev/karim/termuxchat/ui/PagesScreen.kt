@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -85,9 +86,59 @@ private fun SmallButton(label: String, enabled: Boolean = true, onClick: () -> U
     )
 }
 
+private fun secs(ms: Long): String = String.format(java.util.Locale.US, "%.1fs", ms / 1000.0)
+
+@Composable
+private fun Field(label: String, hint: String, value: String, onChange: (String) -> Unit, multiline: Boolean = false) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(label, style = Mono.copy(color = C.text, fontSize = 12.sp))
+        Text(hint, style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+        Box(Modifier.fillMaxWidth().padding(top = 3.dp).border(1.dp, C.line, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 7.dp)) {
+            BasicTextField(value, onChange, textStyle = Mono.copy(fontSize = 13.sp), cursorBrush = SolidColor(C.accent), singleLine = !multiline, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+fun AiSettings(ai: AiState, onClose: () -> Unit) {
+    val s = ai.settings
+    fun t(x: Any?) = x?.toString() ?: ""
+    var temp by remember { mutableStateOf(t(s.temperature)) }
+    var topP by remember { mutableStateOf(t(s.topP)) }
+    var topK by remember { mutableStateOf(t(s.topK)) }
+    var minP by remember { mutableStateOf(t(s.minP)) }
+    var rep by remember { mutableStateOf(t(s.repeatPenalty)) }
+    var maxT by remember { mutableStateOf(s.maxTokens.toString()) }
+    var sys by remember { mutableStateOf(s.system) }
+    var thr by remember { mutableStateOf(t(s.threads)) }
+    var ctx by remember { mutableStateOf(t(s.ctx)) }
+    var err by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp)) {
+        Text("Reply settings (sent with every message; blank = server default)", style = Mono.copy(color = C.accent, fontSize = 12.sp))
+        Field("Max reply length (tokens)", "Hard cap on one reply. Lower = replies end sooner, so they finish faster. Default 400.", maxT, { maxT = it })
+        Field("Temperature", "Higher = more varied and creative, lower = more predictable. 0 to 2.", temp, { temp = it })
+        Field("Top-p", "Only consider the most likely words that add up to this share. 0 to 1.", topP, { topP = it })
+        Field("Top-k", "Only consider this many most likely words. 0 turns it off.", topK, { topK = it })
+        Field("Min-p", "Drop words much less likely than the best one. 0 to 1.", minP, { minP = it })
+        Field("Repeat penalty", "Above 1 discourages repeating itself. 0.5 to 2.", rep, { rep = it })
+        Field("System instruction", "Sent first in every chat, e.g. the language or style you want.", sys, { sys = it }, multiline = true)
+        Text("Server options (only used when you press Start in this app)", style = Mono.copy(color = C.accent, fontSize = 12.sp, lineHeight = 16.sp), modifier = Modifier.padding(top = 10.dp))
+        Text("A server you started yourself in Termux keeps its own settings and is never restarted from here. Blank = your original command.", style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+        Field("Threads (-t)", "CPU threads used for the model. More is not always faster on a phone. 1 to 32. Blank = server default.", thr, { thr = it })
+        Field("Context (-c)", "How much conversation the model can hold. Bigger uses more memory. 256 to 8192. Blank = 2048.", ctx, { ctx = it })
+        if (err.isNotBlank()) Text(err, style = Mono.copy(color = C.bad, fontSize = 12.sp), modifier = Modifier.padding(top = 6.dp))
+        Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallButton("Save") { val e = ai.saveSettings(temp, topP, topK, minP, rep, maxT, sys, thr, ctx); if (e == null) onClose() else err = e }
+            SmallButton("Defaults") { temp = ""; topP = ""; topK = ""; minP = ""; rep = ""; maxT = "400"; sys = ""; thr = ""; ctx = "" }
+            SmallButton("Cancel") { onClose() }
+        }
+    }
+}
+
 @Composable
 fun AiScreen(ai: AiState) {
     var input by remember { mutableStateOf("") }
+    var showSettings by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     LaunchedEffect(Unit) { if (ai.server == null) ai.check() }
     val last = ai.messages.lastOrNull()
@@ -109,9 +160,16 @@ fun AiScreen(ai: AiState) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallButton("Check", !ai.checking) { ai.check() }
                 SmallButton("Start", s == Ai.Server.Free && !ai.scriptBusy && !ai.checking) { ai.start() }
-                SmallButton("Stop", !ai.scriptBusy) { ai.stop() }
+                SmallButton("Stop server", !ai.scriptBusy) { ai.stop() }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallButton("Settings") { showSettings = true }
                 SmallButton("Clear chat", !ai.generating && ai.messages.isNotEmpty()) { ai.clearChat() }
             }
+        }
+        if (showSettings) {
+            Box(Modifier.fillMaxWidth().weight(1f)) { AiSettings(ai) { showSettings = false } }
+            return@Column
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
             if (ai.messages.isEmpty()) {
@@ -124,7 +182,14 @@ fun AiScreen(ai: AiState) {
                 items(ai.messages.size) { i ->
                     val m = ai.messages[i]
                     Column(Modifier.fillMaxWidth()) {
-                        Text(if (m.fromUser) "you" else Ai.NAME, style = Mono.copy(color = C.dim, fontSize = 11.sp))
+                        val live = !m.fromUser && ai.generating && i == ai.messages.lastIndex
+                        val timing = when {
+                            m.fromUser -> ""
+                            live -> "  ·  " + (if (m.firstMs != null) "first " + secs(m.firstMs) + "  ·  " else "waiting for first word  ·  ") + secs(ai.elapsedMs) + (if (ai.quietMs > 10_000) "  ·  no new text for " + secs(ai.quietMs) else "")
+                            m.totalMs != null -> "  ·  " + (if (m.firstMs != null) "first " + secs(m.firstMs) + "  ·  " else "no words  ·  ") + "total " + secs(m.totalMs) + (if (m.chunks > 0) "  ·  ~" + m.chunks + " pieces" else "")
+                            else -> ""
+                        }
+                        Text((if (m.fromUser) "you" else Ai.NAME) + timing, style = Mono.copy(color = C.dim, fontSize = 11.sp))
                         SelectionContainer {
                             Text(m.text.ifEmpty { "..." }, style = Mono.copy(color = if (m.fromUser) C.text else C.accent))
                         }
@@ -137,7 +202,7 @@ fun AiScreen(ai: AiState) {
                 if (input.isEmpty()) Text("Message", style = Mono.copy(color = C.dim))
                 BasicTextField(input, { input = it }, textStyle = Mono, cursorBrush = SolidColor(C.accent), modifier = Modifier.fillMaxWidth())
             }
-            if (ai.generating) SmallButton("Stop") { ai.stopReply() }
+            if (ai.generating) SmallButton("Stop reply") { ai.stopReply() }
             else SmallButton("Send", ready && input.isNotBlank()) { ai.send(input); input = "" }
         }
     }
