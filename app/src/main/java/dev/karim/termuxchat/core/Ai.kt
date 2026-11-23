@@ -117,7 +117,9 @@ object Ai {
 
     // ---- chat ----
 
-    data class Msg(val fromUser: Boolean, val text: String, val firstMs: Long? = null, val totalMs: Long? = null, val chunks: Int = 0)
+    data class Msg(val fromUser: Boolean, val text: String, val firstMs: Long? = null, val totalMs: Long? = null, val chunks: Int = 0,
+        /** Diagnostics: longest wait between two socket reads (before the app sees text), and longest delay between a read and the text being applied on screen. */
+        val maxReadGapMs: Long = 0, val maxShowLagMs: Long = 0)
 
     /**
      * Settings sent with each chat request (null = let the server use its own default) and options used only
