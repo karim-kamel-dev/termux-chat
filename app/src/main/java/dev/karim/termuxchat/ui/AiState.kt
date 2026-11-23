@@ -57,6 +57,14 @@ class AiState(app: Application, private val chatFn: (List<Ai.Msg>, Ai.Settings, 
     var quietMs by mutableStateOf(0L)
         private set
     @Volatile private var lastPieceAt = 0L
+    /** Diagnostics written on the IO thread at socket read time. */
+    @Volatile private var ioReads = 0
+    @Volatile private var ioLastReadAt = 0L
+    var liveDiag by mutableStateOf("")
+        private set
+    private fun diagText(now: Long, applied: Int): String =
+        "reads " + ioReads + " · applied to screen state " + applied + " · last read " + (if (ioReads == 0) "none yet" else secsText(now - ioLastReadAt) + " ago")
+    private fun secsText(ms: Long) = String.format(java.util.Locale.US, "%.1fs", ms / 1000.0)
 
     /** Returns null when saved, or a one-line error. */
     fun saveSettings(temperature: String, topP: String, topK: String, minP: String, repeat: String, maxTokens: String, system: String, threads: String, ctx: String): String? {
@@ -153,16 +161,16 @@ class AiState(app: Application, private val chatFn: (List<Ai.Msg>, Ai.Settings, 
         generating = true
         val st = settings
         val t0 = System.nanoTime()
-        elapsedMs = 0; quietMs = 0; lastPieceAt = 0
+        elapsedMs = 0; quietMs = 0; lastPieceAt = 0; ioReads = 0; ioLastReadAt = 0; liveDiag = ""
         fun ms() = (System.nanoTime() - t0) / 1_000_000
-        val ticker = viewModelScope.launch { while (true) { delay(500); elapsedMs = ms(); quietMs = elapsedMs - lastPieceAt } }
+        val ticker = viewModelScope.launch { while (true) { delay(500); elapsedMs = ms(); quietMs = elapsedMs - lastPieceAt; liveDiag = diagText(elapsedMs, messages.lastOrNull()?.chunks ?: 0) } }
         // The network read runs on an IO thread and only hands pieces over a channel.
         // Every change to what is on screen is made here on the main thread.
         val pieces = kotlinx.coroutines.channels.Channel<Pair<String, Long>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         val reader = viewModelScope.launch(Dispatchers.IO) {
             val me = this
             try {
-                chatFn(history, st, { me.isActive }, { conn = it }) { pieces.trySend(it to ms()) }
+                chatFn(history, st, { me.isActive }, { conn = it }) { val at = ms(); ioReads++; ioLastReadAt = at; pieces.trySend(it to at) }
                 pieces.close()
             } catch (e: Throwable) {
                 pieces.close(e)
@@ -188,7 +196,7 @@ class AiState(app: Application, private val chatFn: (List<Ai.Msg>, Ai.Settings, 
             } finally {
                 reader.cancel()
                 val i = messages.lastIndex
-                if (i >= 0) messages[i] = messages[i].copy(totalMs = ms())
+                if (i >= 0) messages[i] = messages[i].copy(totalMs = ms(), diag = (if (stopRequested) "stopped by you at " else "ended at ") + secsText(ms()) + " · " + diagText(ms(), messages[i].chunks))
                 ticker.cancel()
                 conn = null
                 stopRequested = false
