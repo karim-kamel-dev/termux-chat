@@ -81,9 +81,13 @@ fun ChatScreen(state: ChatState, onRequestPermission: () -> Unit, initialSheet: 
     val list = rememberLazyListState()
 
     fun submit(p: Pending, values: Map<String, String>) {
-        val cmd = Shell.fill(p.template, values)
-        val req = RunRequest(cmd, p.terminal || Interactive.looksInteractive(cmd))
-        if (p.confirm || Danger.needsConfirm(cmd)) confirmFor = req else state.run(req)
+        try {
+            val cmd = Shell.fill(p.template, values)
+            val req = RunRequest(cmd, p.terminal || Interactive.looksInteractive(cmd))
+            if (p.confirm || Danger.needsConfirm(cmd)) confirmFor = req else state.run(req)
+        } catch (e: Throwable) {
+            state.items.add(Item.Notice(UUID.randomUUID().toString(), "Could not prepare the command: " + e.javaClass.simpleName + " " + (e.cause?.toString() ?: e.message ?: "")))
+        }
     }
 
     fun start(p: Pending) {
