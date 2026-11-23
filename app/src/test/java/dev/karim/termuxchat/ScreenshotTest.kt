@@ -152,4 +152,26 @@ class ScreenshotTest {
         rule.onAllNodesWithText("\u203A").onLast().performClick()
         rule.mainClock.advanceTimeBy(300); shot("fold_expanded")
     }
+
+    @Test fun aiPage() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val ai = dev.karim.termuxchat.ui.AiState(app)
+        ai.showForTest(dev.karim.termuxchat.core.Ai.Server.Ours("/data/data/com.termux/files/home/llama.cpp/models/qwen1.5b.gguf"))
+        ai.messages.add(dev.karim.termuxchat.core.Ai.Msg(true, "What is a symlink?"))
+        ai.messages.add(dev.karim.termuxchat.core.Ai.Msg(false, "A symlink is a file that points to another file or folder."))
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(state(), ai, {}, dev.karim.termuxchat.ui.Page.AI) } }
+        rule.mainClock.advanceTimeBy(300); shot("ai_page")
+    }
+
+    @Test fun aiPageNotRunningAndLinux() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val ai = dev.karim.termuxchat.ui.AiState(app)
+        ai.showForTest(dev.karim.termuxchat.core.Ai.Server.Free)
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(state(), ai, {}, dev.karim.termuxchat.ui.Page.AI) } }
+        rule.mainClock.advanceTimeBy(300); shot("ai_free")
+        rule.onNodeWithText("Linux").performClick()
+        rule.mainClock.advanceTimeBy(300); shot("linux_page")
+    }
 }
