@@ -86,8 +86,18 @@ object Ai {
         return Server.Foreign("it answered HTTP ${health.code} on /health")
     }
 
+    private fun one(path: String, p: Probe): String = when {
+        p.code != null -> "$path: HTTP ${p.code}" + (if (p.body.isNotBlank()) " " + p.body.replace(Regex("\\s+"), " ").take(120) else "")
+        p.refused -> "$path: connection refused"
+        else -> "$path: ${p.error ?: "no answer"}"
+    }
+
+    /** Raw facts of one check, shown under the status so a re-check is never silent. */
+    fun detail(health: Probe, props: Probe?): String =
+        one("/health", health) + (if (props != null) "\n" + one("/props", props).take(160) else "")
+
     fun describe(s: Server): String = when (s) {
-        Server.Free -> "Not running. Nothing is listening on port $PORT."
+        Server.Free -> "Not running. Nothing is listening on port $PORT. Press Start, or start it in Termux, then Check."
         Server.Loading -> "Port $PORT says: loading model. Wait a moment, then Check."
         is Server.Ours -> "Ready. llama-server with $MODEL_FILE."
         is Server.OtherModel -> "A llama-server is running on port $PORT, but with a different model file (${s.modelPath.substringAfterLast('/')}). Not touched."
