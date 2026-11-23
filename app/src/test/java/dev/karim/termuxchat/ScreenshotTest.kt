@@ -15,6 +15,17 @@ import dev.karim.termuxchat.ui.TermuxChatTheme
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.foundation.background
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.karim.termuxchat.core.Param
+import dev.karim.termuxchat.ui.Pending
+import dev.karim.termuxchat.ui.ParamBody
+import dev.karim.termuxchat.ui.ButtonBody
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -73,18 +84,31 @@ class ScreenshotTest {
         rule.waitForIdle(); shot("library")
     }
 
+    @Composable
+    private fun Card(title: String, content: @Composable () -> Unit) {
+        Box(androidx.compose.ui.Modifier.fillMaxSize().background(dev.karim.termuxchat.ui.C.bg).padding(24.dp)) {
+            Column(androidx.compose.ui.Modifier.background(dev.karim.termuxchat.ui.C.panel, RoundedCornerShape(24.dp)).padding(24.dp)) {
+                Text(title, style = dev.karim.termuxchat.ui.Mono.copy(fontSize = 16.sp))
+                Spacer(androidx.compose.ui.Modifier.height(16.dp))
+                content()
+                Row(androidx.compose.ui.Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
+                    Text("Cancel", color = dev.karim.termuxchat.ui.C.dim); Spacer(androidx.compose.ui.Modifier.width(24.dp)); Text("Run", color = dev.karim.termuxchat.ui.C.accent)
+                }
+            }
+        }
+    }
+
     @Test fun paramDialog() {
-        val s = state()
         rule.mainClock.autoAdvance = false
-        rule.setContent { TermuxChatTheme { ChatScreen(s, {}) } }
-        rule.onNodeWithText("Ping").performClick(); rule.mainClock.advanceTimeBy(600); shot("param")
+        val p = Pending("Ping", "ping -c 3 {host}", listOf(Param("host", "host")), false, false)
+        rule.setContent { TermuxChatTheme { Card("Ping") { ParamBody(p, mapOf("host" to "example.com")) {} } } }
+        rule.mainClock.advanceTimeBy(500); shot("param")
     }
 
     @Test fun buttonDialog() {
-        val s = state()
         rule.mainClock.autoAdvance = false
-        rule.setContent { TermuxChatTheme { ChatScreen(s, {}) } }
-        rule.onNodeWithText("+").performClick(); rule.mainClock.advanceTimeBy(600); shot("newbutton")
+        rule.setContent { TermuxChatTheme { Card("New button") { ButtonBody("Disk", "df -h {path}", true, {}, {}, {}) } } }
+        rule.mainClock.advanceTimeBy(500); shot("newbutton")
     }
 
     @Test fun confirmDialog() {
