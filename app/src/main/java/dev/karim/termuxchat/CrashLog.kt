@@ -12,7 +12,10 @@ object CrashLog {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
-                val text = (Thread.currentThread().name + "\n" + android.util.Log.getStackTraceString(error)).take(4000)
+                var root: Throwable = error
+                while (root.cause != null && root.cause !== root) root = root.cause!!
+                val text = ("ROOT CAUSE: " + root.toString() + "\n" + (root.stackTrace.firstOrNull()?.toString() ?: "") + "\n---\n" +
+                    Thread.currentThread().name + "\n" + android.util.Log.getStackTraceString(error)).take(4000)
                 app.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, text).commit()
             } catch (_: Throwable) {
             }
