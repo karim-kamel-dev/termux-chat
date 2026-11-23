@@ -26,6 +26,9 @@ class AiState(app: Application) : AndroidViewModel(app) {
         private set
     var checking by mutableStateOf(false)
         private set
+    /** Time and raw result of the last check. */
+    var lastCheck by mutableStateOf("")
+        private set
     var note by mutableStateOf("")
         private set
     var scriptBusy by mutableStateOf(false)
@@ -53,7 +56,7 @@ class AiState(app: Application) : AndroidViewModel(app) {
     }
 
     /** For previews and tests only. */
-    fun showForTest(s: Ai.Server) { server = s }
+    fun showForTest(s: Ai.Server, last: String = "") { server = s; lastCheck = last }
 
     fun check() {
         if (checking) return
@@ -62,10 +65,19 @@ class AiState(app: Application) : AndroidViewModel(app) {
 
     private suspend fun refresh(): Ai.Server {
         checking = true
-        val s = withContext(Dispatchers.IO) { AiClient.status() }
-        server = s
-        checking = false
-        return s
+        try {
+            val (s, d) = withContext(Dispatchers.IO) { AiClient.status() }
+            server = s
+            lastCheck = "Checked at " + java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "\n" + d
+            return s
+        } catch (e: Throwable) {
+            val s = Ai.Server.Unknown(e.javaClass.simpleName + ": " + (e.message ?: ""))
+            server = s
+            lastCheck = "Check failed: " + e.javaClass.simpleName + " " + (e.message ?: "")
+            return s
+        } finally {
+            checking = false
+        }
     }
 
     private fun runScript(script: String): Boolean {
