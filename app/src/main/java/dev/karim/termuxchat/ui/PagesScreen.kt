@@ -185,8 +185,8 @@ fun AiScreen(ai: AiState) {
                         val live = !m.fromUser && ai.generating && i == ai.messages.lastIndex
                         val timing = when {
                             m.fromUser -> ""
-                            live -> "  ·  " + (if (m.firstMs != null) "first " + secs(m.firstMs) + "  ·  " else "waiting for first word  ·  ") + secs(ai.elapsedMs) + (if (ai.quietMs > 10_000) "  ·  no new text for " + secs(ai.quietMs) else "")
-                            m.totalMs != null -> "  ·  " + (if (m.firstMs != null) "first " + secs(m.firstMs) + "  ·  " else "no words  ·  ") + "total " + secs(m.totalMs) + (if (m.chunks > 0) "  ·  ~" + m.chunks + " pieces" else "") + (if (m.chunks > 0) "\nlongest wait between reads " + secs(m.maxReadGapMs) + "  ·  longest read-to-screen delay " + secs(m.maxShowLagMs) else "")
+                            live -> "  ·  " + (if (m.firstMs != null) "first " + secs(m.firstMs) + "  ·  " else "waiting for first word  ·  ") + secs(ai.elapsedMs) + (if (ai.quietMs > 10_000) "  ·  no new text for " + secs(ai.quietMs) else "") + (if (ai.liveDiag.isNotBlank()) "\n" + ai.liveDiag else "")
+                            m.totalMs != null -> "  ·  " + (if (m.firstMs != null) "first " + secs(m.firstMs) + "  ·  " else "no words  ·  ") + "total " + secs(m.totalMs) + (if (m.chunks > 0) "  ·  ~" + m.chunks + " pieces" else "") + (if (m.chunks > 0) "\nlongest wait between reads " + secs(m.maxReadGapMs) + "  ·  longest read-to-app-state delay " + secs(m.maxShowLagMs) else "") + (if (m.diag.isNotBlank()) "\n" + m.diag else "")
                             else -> ""
                         }
                         Text((if (m.fromUser) "you" else Ai.NAME) + timing, style = Mono.copy(color = C.dim, fontSize = 11.sp))
