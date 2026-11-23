@@ -52,4 +52,42 @@ class LiveLogTest {
         val done = Item.Output("o", "x", 0, false, startedAt = 1000, finishedAt = 8000)
         assertEquals(listOf("Finished OK (exit 0).", "Took 7s"), Details.lines(done))
     }
+
+    @Test fun logStaysBoundedWhileCommandRuns() {
+        val home = Files.createTempDirectory("tc").toFile()
+        // Fast producer: ~6 MB over ~4 s. Watcher trims every 1 s above 200 KB down to 50 KB.
+        val p = bash(home, Session.wrapLogged("for i in 1 2 3 4; do head -c 1500000 /dev/zero | tr '\\\\0' x; echo; sleep 1; done", "big-1", 1, 200_000, 50_000))
+        val drain = Thread { p.inputStream.readBytes() }; drain.start()
+        var maxSeen = 0L
+        repeat(14) {
+            Thread.sleep(300)
+            File(home, ".cache/termux-chat").listFiles()?.forEach { if (it.name.endsWith(".log")) maxSeen = maxOf(maxSeen, it.length()) }
+        }
+        assertEquals(0, p.waitFor()); drain.join()
+        assertTrue("log reached $maxSeen bytes", maxSeen in 1..2_500_000)
+        assertEquals(0, File(home, ".cache/termux-chat").listFiles { f -> f.name.contains(".log") }!!.size)
+    }
+
+    @Test fun finalOutputIsCompleteEvenIfLogCannotBeWritten() {
+        val ro = File("/proc/nonexistent-home")
+        val p = ProcessBuilder("bash", "-lc", Session.wrapLogged("echo hi; exit 3", "x-1")).apply { environment()["HOME"] = ro.path }.start()
+        val out = p.inputStream.bufferedReader().readText()
+        assertEquals(3, p.waitFor())
+        assertEquals("hi", Session.split(out).first.trim())
+    }
+
+    @Test fun lateOrDuplicatePollNeverChangesAFinishedOutput() {
+        val done = Item.Output("o1", "result", 0, false, startedAt = 1, finishedAt = 5)
+        val st = dev.karim.termuxchat.ui.Transcript.State(mutableListOf(done), mutableMapOf("p1" to "poll:o1"), null)
+        val reply = dev.karim.termuxchat.termux.TermuxResult("p1", "age=1\nlate line", "", 0, null)
+        assertTrue(dev.karim.termuxchat.ui.Transcript.apply(st, reply, 9))
+        assertEquals(done, st.items[0])
+        assertTrue(st.pending.isEmpty())
+        // A poll answer must not move the working folder or complete a running command.
+        val run = Item.Output("o2", "", null, true, startedAt = 1)
+        val st2 = dev.karim.termuxchat.ui.Transcript.State(mutableListOf(run), mutableMapOf("p2" to "poll:o2"), null)
+        dev.karim.termuxchat.ui.Transcript.apply(st2, dev.karim.termuxchat.termux.TermuxResult("p2", "age=2\nline\n\n__TC_CWD__/x", "", 0, null), 9)
+        val after = st2.items[0] as Item.Output
+        assertTrue(after.running); assertNull(st2.cwd); assertEquals(2L, after.liveAge)
+    }
 }
