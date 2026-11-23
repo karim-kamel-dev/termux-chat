@@ -7,9 +7,13 @@ import java.net.URL
 
 /** HTTP to the local model server only. The address is a constant; no caller can pass a host. */
 object AiClient {
+    /** Tests only: replaces the loopback port (never the host). Null in the app. */
+    @Volatile internal var testPort: Int? = null
+    private fun base(): String = testPort?.let { "http://127.0.0.1:$it" } ?: Ai.BASE
+
     private fun open(path: String): HttpURLConnection {
         require(path.startsWith("/"))
-        return (URL(Ai.BASE + path).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
+        return (URL(base() + path).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
             connectTimeout = 2000
             useCaches = false
         }
