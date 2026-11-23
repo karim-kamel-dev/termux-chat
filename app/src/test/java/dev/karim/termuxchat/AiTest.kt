@@ -23,6 +23,13 @@ class AiTest {
         assertTrue(Ai.classify(Ai.Probe(500, "boom"), null) is Ai.Server.Foreign)
     }
 
+    @Test fun detailShowsRawResults() {
+        assertEquals("/health: connection refused", Ai.detail(Ai.Probe(null, refused = true), null))
+        assertTrue(Ai.detail(Ai.Probe(null, error = "IOException: Cleartext HTTP traffic to 127.0.0.1 not permitted"), null).contains("Cleartext"))
+        val d = Ai.detail(okHealth, Ai.Probe(404, "nope"))
+        assertTrue(d, d.contains("/health: HTTP 200") && d.contains("/props: HTTP 404"))
+    }
+
     @Test fun onlyFreePortAllowsStartingAndNothingElseIsFree() {
         val states = listOf(Ai.Server.Loading, Ai.Server.Ours("a"), Ai.Server.OtherModel("a"), Ai.Server.Foreign("a"), Ai.Server.Unknown("a"))
         states.forEach { assertNotEquals(Ai.Server.Free, it) }
