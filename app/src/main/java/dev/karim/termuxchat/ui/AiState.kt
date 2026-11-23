@@ -38,6 +38,28 @@ class AiState(app: Application) : AndroidViewModel(app) {
 
     val messages = mutableStateListOf<Ai.Msg>()
 
+    private val prefs = app.getSharedPreferences("termux_chat", 0)
+    var settings by mutableStateOf(Ai.settingsFromJson(prefs.getString("ai_settings", null)))
+        private set
+
+    /** Milliseconds since the current reply was requested; ticks while generating. */
+    var elapsedMs by mutableStateOf(0L)
+        private set
+
+    /** Milliseconds since the last piece of text (or since the request, before the first one). */
+    var quietMs by mutableStateOf(0L)
+        private set
+    @Volatile private var lastPieceAt = 0L
+
+    /** Returns null when saved, or a one-line error. */
+    fun saveSettings(temperature: String, topP: String, topK: String, minP: String, repeat: String, maxTokens: String, system: String, threads: String, ctx: String): String? {
+        val (st, err) = Ai.parseSettings(temperature, topP, topK, minP, repeat, maxTokens, system, threads, ctx)
+        if (st == null) return err
+        settings = st
+        prefs.edit().putString("ai_settings", Ai.settingsToJson(st)).apply()
+        return null
+    }
+
     private val scriptIds = HashSet<String>()
     private var chatJob: Job? = null
     @Volatile private var conn: HttpURLConnection? = null
@@ -94,7 +116,7 @@ class AiState(app: Application) : AndroidViewModel(app) {
             val s = refresh()
             if (s != Ai.Server.Free) { note = "Not started. " + Ai.describe(s); return@launch }
             note = "Starting..."
-            if (!runScript(Ai.startScript())) return@launch
+            if (!runScript(Ai.startScript(settings.ctx, settings.threads))) return@launch
             // Bounded wait for the model to load: at most about two minutes, loopback only.
             var tries = 0
             while (tries++ < 40) {
@@ -122,12 +144,18 @@ class AiState(app: Application) : AndroidViewModel(app) {
         val history = messages.toList()
         messages.add(Ai.Msg(false, ""))
         generating = true
+        val st = settings
+        val t0 = System.nanoTime()
+        elapsedMs = 0; quietMs = 0; lastPieceAt = 0
+        fun ms() = (System.nanoTime() - t0) / 1_000_000
+        val ticker = viewModelScope.launch { while (true) { delay(500); elapsedMs = ms(); quietMs = elapsedMs - lastPieceAt } }
         chatJob = viewModelScope.launch(Dispatchers.IO) {
-            var cancelled = false
             try {
-                AiClient.chat(history, { chatJob?.isActive == true }, { conn = it }) { piece ->
+                AiClient.chat(history, st, { chatJob?.isActive == true }, { conn = it }) { piece ->
+                    lastPieceAt = ms()
                     val i = messages.lastIndex
-                    messages[i] = messages[i].copy(text = messages[i].text + piece)
+                    val m = messages[i]
+                    messages[i] = m.copy(text = m.text + piece, firstMs = m.firstMs ?: ms(), chunks = m.chunks + 1)
                 }
             } catch (e: Throwable) {
                 if (!stopRequested) {
@@ -135,6 +163,9 @@ class AiState(app: Application) : AndroidViewModel(app) {
                     messages[i] = messages[i].copy(text = messages[i].text + "\n[error: " + (e.message ?: e.javaClass.simpleName) + "]")
                 }
             } finally {
+                val i = messages.lastIndex
+                if (i >= 0) messages[i] = messages[i].copy(totalMs = ms())
+                ticker.cancel()
                 conn = null
                 stopRequested = false
                 generating = false
