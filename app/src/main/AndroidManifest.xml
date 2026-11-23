@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+    <!-- Only used to talk to the local model server at 127.0.0.1 (see network_security_config and core/Ai.kt). -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <queries>
         <package android:name="com.termux" />
@@ -9,6 +11,7 @@
 
     <application
         android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:icon="@drawable/ic_launcher"
         android:label="Termux Chat"
         android:theme="@style/Theme.TermuxChat">
