@@ -18,38 +18,48 @@ object Ai {
 
     const val STATE_DIR = "\$HOME/.cache/termux-chat"
 
-    /** Exact command line the server is started with, as the kernel reports it (args separated by single spaces). */
-    private const val ARGS = "-m \"\$M\" --host $HOST --port $PORT -c $CTX"
+    private const val FIXED = "--host $HOST --port $PORT"
 
-    private const val PRELUDE =
+    /** Launch options the user may change. Blank means his original command. Values are range-checked numbers only. */
+    fun launchArgs(ctx: Int?, threads: Int?): String {
+        val c = (ctx ?: CTX).coerceIn(256, 8192)
+        return "-c $c" + (if (threads != null) " -t ${threads.coerceIn(1, 32)}" else "")
+    }
+
+    private fun prelude(args: String): String =
         "D=\"$STATE_DIR\"; BIN=\"\$HOME/$BIN_REL\"; M=\"\$HOME/$MODEL_REL\"; umask 077; mkdir -p \"\$D\"\n" +
-            "EXPECT=\"\$BIN -m \$M --host $HOST --port $PORT -c $CTX \"\n" +
-            // true when the recorded pid is alive, has the recorded start time, and runs exactly our command line
+            "EXPECT=\"\$BIN -m \$M $FIXED $args \"\n" +
+            // true when the recorded pid is alive, has the recorded start time, and runs exactly the command line this app recorded for it
             "owned() { [ -f \"\$D/llama.pid\" ] || return 1; read -r p st < \"\$D/llama.pid\"; [ -n \"\$p\" ] && [ -d \"/proc/\$p\" ] || return 1; " +
             "[ \"\$(awk '{print \$22}' \"/proc/\$p/stat\" 2>/dev/null)\" = \"\$st\" ] || return 1; " +
-            "[ \"\$(tr '\\0' ' ' < \"/proc/\$p/cmdline\" 2>/dev/null)\" = \"\$EXPECT\" ]; }\n"
+            "REC=\$(cat \"\$D/llama.cmd\" 2>/dev/null); case \"\$REC\" in \"\$BIN -m \$M $FIXED \"*) ;; *) return 1;; esac; " +
+            "[ \"\$(tr '\\0' ' ' < \"/proc/\$p/cmdline\" 2>/dev/null)\" = \"\$REC\" ]; }\n"
 
     /**
      * Starts the server once. Refuses if our own earlier start is still alive, or the files are missing.
      * The app also checks the port first; this script never touches other processes.
+     * With no options this is exactly his original command.
      */
-    fun startScript(): String = PRELUDE +
-        "[ -x \"\$BIN\" ] || { echo \"refused: llama-server not found at \$BIN\"; exit 3; }\n" +
-        "[ -f \"\$M\" ] || { echo \"refused: model file not found at \$M\"; exit 3; }\n" +
-        "if owned; then echo \"refused: already started by this app (pid \$p)\"; exit 3; fi\n" +
-        "rm -f \"\$D/llama.pid\"\n" +
-        "nohup setsid \"\$BIN\" $ARGS > \"\$D/llama.log\" 2>&1 < /dev/null &\n" +
-        "p=\$!; sleep 1\n" +
-        "if [ -d \"/proc/\$p\" ] && [ \"\$(tr '\\0' ' ' < \"/proc/\$p/cmdline\" 2>/dev/null)\" = \"\$EXPECT\" ]; then " +
-        "echo \"\$p \$(awk '{print \$22}' \"/proc/\$p/stat\")\" > \"\$D/llama.pid\"; echo \"started pid \$p\"; " +
-        "else echo \"refused: server did not stay up. Last log lines:\"; tail -n 8 \"\$D/llama.log\" 2>/dev/null; exit 4; fi"
+    fun startScript(ctx: Int? = null, threads: Int? = null): String {
+        val args = launchArgs(ctx, threads)
+        return prelude(args) +
+            "[ -x \"\$BIN\" ] || { echo \"refused: llama-server not found at \$BIN\"; exit 3; }\n" +
+            "[ -f \"\$M\" ] || { echo \"refused: model file not found at \$M\"; exit 3; }\n" +
+            "if owned; then echo \"refused: already started by this app (pid \$p)\"; exit 3; fi\n" +
+            "rm -f \"\$D/llama.pid\" \"\$D/llama.cmd\"\n" +
+            "nohup setsid \"\$BIN\" -m \"\$M\" $FIXED $args > \"\$D/llama.log\" 2>&1 < /dev/null &\n" +
+            "p=\$!; sleep 1\n" +
+            "if [ -d \"/proc/\$p\" ] && [ \"\$(tr '\\0' ' ' < \"/proc/\$p/cmdline\" 2>/dev/null)\" = \"\$EXPECT\" ]; then " +
+            "printf '%s' \"\$EXPECT\" > \"\$D/llama.cmd\"; echo \"\$p \$(awk '{print \$22}' \"/proc/\$p/stat\")\" > \"\$D/llama.pid\"; echo \"started pid \$p with: $args\"; " +
+            "else echo \"refused: server did not stay up. Last log lines:\"; tail -n 8 \"\$D/llama.log\" 2>/dev/null; exit 4; fi"
+    }
 
     /** Stops only a server this app started and that is verifiably still the same process. Otherwise does nothing. */
-    fun stopScript(): String = PRELUDE +
+    fun stopScript(): String = prelude("") +
         "if [ ! -f \"\$D/llama.pid\" ]; then echo \"refused: this app has no record of starting a server. Nothing was stopped.\"; exit 3; fi\n" +
-        "if ! owned; then rm -f \"\$D/llama.pid\"; echo \"not running (the recorded process is gone or is not our server). Nothing was stopped.\"; exit 3; fi\n" +
+        "if ! owned; then rm -f \"\$D/llama.pid\" \"\$D/llama.cmd\"; echo \"not running (the recorded process is gone or is not our server). Nothing was stopped.\"; exit 3; fi\n" +
         "kill -TERM \"\$p\"; i=0; while [ \$i -lt 20 ] && [ -d \"/proc/\$p\" ]; do sleep 0.25; i=\$((i+1)); done\n" +
-        "if [ -d \"/proc/\$p\" ]; then echo \"asked pid \$p to stop, still running\"; exit 5; else rm -f \"\$D/llama.pid\"; echo \"stopped pid \$p\"; fi"
+        "if [ -d \"/proc/\$p\" ]; then echo \"asked pid \$p to stop, still running\"; exit 5; else rm -f \"\$D/llama.pid\" \"\$D/llama.cmd\"; echo \"stopped pid \$p\"; fi"
 
     // ---- probing ----
 
@@ -107,7 +117,49 @@ object Ai {
 
     // ---- chat ----
 
-    data class Msg(val fromUser: Boolean, val text: String)
+    data class Msg(val fromUser: Boolean, val text: String, val firstMs: Long? = null, val totalMs: Long? = null, val chunks: Int = 0)
+
+    /**
+     * Settings sent with each chat request (null = let the server use its own default) and options used only
+     * when THIS app starts the server. Defaults reproduce what the app did before: max_tokens 400, nothing else set.
+     */
+    data class Settings(
+        val temperature: Double? = null, val topP: Double? = null, val topK: Int? = null, val minP: Double? = null,
+        val repeatPenalty: Double? = null, val maxTokens: Int = 400, val system: String = "",
+        val threads: Int? = null, val ctx: Int? = null,
+    )
+
+    /** Parse the text fields. Blank = default. Returns the settings or a one-line error naming the field. */
+    fun parseSettings(temperature: String, topP: String, topK: String, minP: String, repeat: String, maxTokens: String, system: String, threads: String, ctx: String): Pair<Settings?, String?> {
+        fun d(name: String, v: String, lo: Double, hi: Double): Pair<Double?, String?> {
+            val t = v.trim(); if (t.isEmpty()) return null to null
+            val x = t.toDoubleOrNull() ?: return null to "$name must be a number"
+            return if (x in lo..hi) x to null else null to "$name must be between $lo and $hi"
+        }
+        fun i(name: String, v: String, lo: Int, hi: Int): Pair<Int?, String?> {
+            val t = v.trim(); if (t.isEmpty()) return null to null
+            val x = t.toIntOrNull() ?: return null to "$name must be a whole number"
+            return if (x in lo..hi) x to null else null to "$name must be between $lo and $hi"
+        }
+        val a = d("Temperature", temperature, 0.0, 2.0); val b = d("Top-p", topP, 0.0, 1.0); val c = i("Top-k", topK, 0, 1000)
+        val e = d("Min-p", minP, 0.0, 1.0); val f = d("Repeat penalty", repeat, 0.5, 2.0); val g = i("Max reply length", maxTokens, 1, 2048)
+        val h = i("Threads", threads, 1, 32); val k = i("Context", ctx, 256, 8192)
+        listOf(a.second, b.second, c.second, e.second, f.second, g.second, h.second, k.second).firstOrNull { it != null }?.let { return null to it }
+        return Settings(a.first, b.first, c.first, e.first, f.first, g.first ?: 400, system.trim().take(1000), h.first, k.first) to null
+    }
+
+    fun settingsToJson(s: Settings): String = JSONObject().apply {
+        s.temperature?.let { put("temperature", it) }; s.topP?.let { put("top_p", it) }; s.topK?.let { put("top_k", it) }
+        s.minP?.let { put("min_p", it) }; s.repeatPenalty?.let { put("repeat_penalty", it) }; put("max_tokens", s.maxTokens)
+        put("system", s.system); s.threads?.let { put("threads", it) }; s.ctx?.let { put("ctx", it) }
+    }.toString()
+
+    fun settingsFromJson(j: String?): Settings {
+        val o = runCatching { JSONObject(j ?: "") }.getOrNull() ?: return Settings()
+        fun dd(k: String) = if (o.has(k) && !o.isNull(k)) o.optDouble(k).takeIf { !it.isNaN() } else null
+        fun ii(k: String) = if (o.has(k) && !o.isNull(k)) o.optInt(k) else null
+        return Settings(dd("temperature"), dd("top_p"), ii("top_k"), dd("min_p"), dd("repeat_penalty"), ii("max_tokens") ?: 400, o.optString("system", ""), ii("threads"), ii("ctx"))
+    }
 
     /** Keep the newest messages that fit in about [maxChars], always including the last one. Context is only $CTX tokens. */
     fun trim(history: List<Msg>, maxChars: Int = 3000): List<Msg> {
@@ -120,10 +172,14 @@ object Ai {
         return out.toList()
     }
 
-    fun requestJson(history: List<Msg>, maxTokens: Int = 400): String {
+    fun requestJson(history: List<Msg>, st: Settings = Settings()): String {
         val arr = JSONArray()
+        if (st.system.isNotBlank()) arr.put(JSONObject().put("role", "system").put("content", st.system))
         trim(history).forEach { arr.put(JSONObject().put("role", if (it.fromUser) "user" else "assistant").put("content", it.text)) }
-        return JSONObject().put("messages", arr).put("stream", true).put("max_tokens", maxTokens).toString()
+        return JSONObject().put("messages", arr).put("stream", true).put("max_tokens", st.maxTokens).apply {
+            st.temperature?.let { put("temperature", it) }; st.topP?.let { put("top_p", it) }; st.topK?.let { put("top_k", it) }
+            st.minP?.let { put("min_p", it) }; st.repeatPenalty?.let { put("repeat_penalty", it) }
+        }.toString()
     }
 
     /** Result of one SSE line. */
@@ -139,7 +195,10 @@ object Ai {
         if (d == "[DONE]") return Sse.Done
         val o = runCatching { JSONObject(d) }.getOrNull() ?: return Sse.Skip
         val ch = o.optJSONArray("choices")?.optJSONObject(0) ?: return Sse.Skip
-        val c = ch.optJSONObject("delta")?.optString("content", "") ?: ""
+        val delta = ch.optJSONObject("delta") ?: return Sse.Skip
+        // The first chunk carries "content": null. org.json's optString turns that into the text "null".
+        if (!delta.has("content") || delta.isNull("content")) return Sse.Skip
+        val c = delta.optString("content", "")
         return if (c.isEmpty()) Sse.Skip else Sse.Text(c)
     }
 }
