@@ -61,12 +61,16 @@ object Session {
      * so the details view can read it. The log is deleted when the command ends; leftovers older than a day
      * are pruned on the next run. [logId] must be a plain id (letters, digits, dash).
      */
-    fun wrapLogged(command: String, logId: String): String {
+    fun wrapLogged(command: String, logId: String, trimEverySecs: Int = 20, maxBytes: Int = 4_000_000, keepBytes: Int = 500_000): String {
         require(logId.all { it.isLetterOrDigit() || it == '-' })
         val f = "$LOG_DIR/$logId.log"
+        // A small watcher keeps the log bounded while the command runs: when it passes maxBytes it keeps the last keepBytes.
+        val trimmer = "( while sleep $trimEverySecs; do s=\$(stat -c %s \"$f\" 2>/dev/null || echo 0); " +
+            "if [ \"\$s\" -gt $maxBytes ]; then tail -c $keepBytes \"$f\" > \"$f.t\" && cat \"$f.t\" > \"$f\"; rm -f \"$f.t\"; fi; done ) >/dev/null 2>&1 &"
         return "umask 077; mkdir -p \"$LOG_DIR\"; find \"$LOG_DIR\" -name '*.log' -mtime +1 -delete 2>/dev/null\n" +
-            "( " + wrap(command) + "\n) 2>&1 | tee \"$f\"\n" +
-            "__tc_rc=\${PIPESTATUS[0]}; rm -f \"$f\"\nexit \$__tc_rc"
+            ": > \"$f\" 2>/dev/null\n" + trimmer + "\n__tc_w=\$!\n" +
+            "( " + wrap(command) + "\n) 2>&1 | tee -a \"$f\"\n" +
+            "__tc_rc=\${PIPESTATUS[0]}; kill \$__tc_w 2>/dev/null; rm -f \"$f\" \"$f.t\"\nexit \$__tc_rc"
     }
 
     /** Read-only command that prints the log's age in seconds, then its tail. Prints "nolog" if there is none. */
