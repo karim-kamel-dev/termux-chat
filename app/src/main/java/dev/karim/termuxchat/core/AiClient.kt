@@ -28,10 +28,10 @@ object AiClient {
         Ai.Probe(null, error = e.javaClass.simpleName + ": " + (e.message ?: ""))
     }
 
-    fun status(): Ai.Server {
+    fun status(): Pair<Ai.Server, String> {
         val h = probe("/health")
         val p = if (h.code == 200) probe("/props") else null
-        return Ai.classify(h, p)
+        return Ai.classify(h, p) to Ai.detail(h, p)
     }
 
     /** Streams the reply; [onText] gets each piece. Throws on failure. [onOpen] hands over the connection so Stop can close it. */
