@@ -13,6 +13,7 @@ import dev.karim.termuxchat.ui.ChatState
 import dev.karim.termuxchat.ui.Item
 import dev.karim.termuxchat.ui.TermuxChatTheme
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.foundation.layout.*
@@ -118,5 +119,24 @@ class ScreenshotTest {
         rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("rm -rf ~/old-project")
         rule.mainClock.advanceTimeBy(300)
         rule.onNodeWithText("Run").performClick(); rule.mainClock.advanceTimeBy(600); shot("confirm")
+    }
+
+    @Test fun detailsStates() {
+        val s = state()
+        s.items.add(Item.Command("c1", "ls", false))
+        s.items.add(Item.Output("o1", "chat-app\njarvis\nserver.js", 0, false, startedAt = 1000, finishedAt = 1400))
+        s.items.add(Item.Command("c2", "pkg update -y && pkg upgrade -y", false))
+        s.items.add(Item.Output("o2", "", null, true, startedAt = System.currentTimeMillis() - 200_000,
+            note = "Still running (3 min). Tap the arrow for live details.",
+            live = "Get:1 https://packages.termux.dev stable InRelease\nFetched 4,812 kB in 6s\nUnpacking libandroid-support (29-1) ...", liveAge = 4))
+        s.items.add(Item.Command("c3", "sleep 900", false))
+        s.items.add(Item.Output("o3", "", null, true, startedAt = System.currentTimeMillis() - 400_000, liveAge = 400))
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { ChatScreen(s, {}) } }
+        rule.mainClock.advanceTimeBy(300); shot("details_collapsed")
+        rule.onAllNodesWithText("\u203A")[2].performClick()
+        rule.onAllNodesWithText("\u203A")[2].performClick()
+        rule.onAllNodesWithText("\u203A")[2].performClick()
+        rule.mainClock.advanceTimeBy(300); shot("details_expanded")
     }
 }
