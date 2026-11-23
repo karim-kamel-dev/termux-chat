@@ -116,7 +116,7 @@ fun ChatScreen(state: ChatState, onRequestPermission: () -> Unit, initialSheet: 
                 )
             }
             LazyColumn(state = list, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(state.items, key = { it.id }) { item -> ItemView(item) }
+                items(state.items, key = { it.id }) { item -> ItemView(item, onPoll = { state.poll(it) }) }
             }
         }
         if (state.permissionMissing) {
@@ -224,23 +224,77 @@ private fun Chip(label: String, accent: Boolean = false, onClick: () -> Unit, on
 }
 
 @Composable
-private fun ItemView(item: Item) {
+private fun ItemView(item: Item, onPoll: (String) -> Unit = {}) {
     when (item) {
         is Item.Command -> Text(
             "$ ${item.text}" + if (item.terminal) "   [terminal]" else "",
             style = Mono.copy(color = C.accent),
         )
         is Item.Notice -> Text(item.text, style = Mono.copy(color = C.bad, fontSize = 13.sp))
-        is Item.Output -> Column {
-            if (item.running && item.text.isEmpty()) Text("running...", style = Mono.copy(color = C.dim))
-            if (item.text.isNotEmpty()) SelectionContainer { Text(item.text, style = Mono) }
-            if (!item.running && item.text.isEmpty()) Text("(no output)", style = Mono.copy(color = C.dim))
-            item.exitCode?.let {
-                if (it != 0) Text("exit $it", style = Mono.copy(color = C.bad, fontSize = 12.sp))
+        is Item.Output -> {
+            var open by remember(item.id) { mutableStateOf(false) }
+            // While the details are open on a running command, refresh the live tail every few seconds.
+            LaunchedEffect(open, item.running) {
+                while (open && item.running) {
+                    onPoll(item.id)
+                    kotlinx.coroutines.delay(4000)
+                }
             }
-            item.note?.let { Text(it, style = Mono.copy(color = C.dim, fontSize = 12.sp)) }
+            Row(verticalAlignment = Alignment.Top) {
+                Column(modifier = Modifier.weight(1f)) {
+                    if (item.running && item.text.isEmpty()) Text("running...", style = Mono.copy(color = C.dim))
+                    if (item.text.isNotEmpty()) SelectionContainer { Text(item.text, style = Mono) }
+                    if (!item.running && item.text.isEmpty()) Text("(no output)", style = Mono.copy(color = C.dim))
+                    item.exitCode?.let {
+                        if (it != 0) Text("exit $it", style = Mono.copy(color = C.bad, fontSize = 12.sp))
+                    }
+                    item.note?.let { Text(it, style = Mono.copy(color = C.dim, fontSize = 12.sp)) }
+                }
+                Text(
+                    if (open) "\u2304" else "\u203A",
+                    style = Mono.copy(color = C.dim, fontSize = 20.sp),
+                    modifier = Modifier.clickable { open = !open }.padding(start = 12.dp, end = 4.dp, bottom = 4.dp),
+                )
+            }
+            if (open) Details(item)
         }
     }
+}
+
+@Composable
+private fun Details(item: Item.Output) {
+    Column(
+        modifier = Modifier.fillMaxWidth().border(1.dp, C.line, RoundedCornerShape(8.dp)).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val small = Mono.copy(color = C.dim, fontSize = 12.sp)
+        for (line in Details.lines(item)) Text(line, style = small)
+        if (item.running) {
+            item.liveState?.let { Text(it, style = small) }
+            item.live?.let { SelectionContainer { Text(it, style = Mono.copy(fontSize = 12.sp)) } }
+            if (item.live == null && item.liveState == null) Text("Reading live output...", style = small)
+        }
+    }
+}
+
+/** Plain-text facts shown in the details panel. Kept apart from the UI so it can be tested. */
+object Details {
+    fun lines(item: Item.Output, now: Long = System.currentTimeMillis()): List<String> {
+        val out = ArrayList<String>()
+        if (item.running) {
+            if (item.startedAt > 0) out.add("Running for " + dur((now - item.startedAt) / 1000))
+            item.liveAge?.let {
+                out.add(if (it < 10) "Output is arriving now." else "Last output " + dur(it) + " ago. Quiet for a while is normal for downloads and installs, but it can also mean a stuck step.")
+            }
+        } else {
+            val code = item.exitCode
+            out.add(if (code == null) "Finished, exit code not reported." else if (code == 0) "Finished OK (exit 0)." else "Finished with exit $code.")
+            if (item.startedAt > 0 && item.finishedAt >= item.startedAt) out.add("Took " + dur((item.finishedAt - item.startedAt) / 1000))
+        }
+        return out
+    }
+
+    fun dur(s: Long): String = if (s < 90) "${s}s" else if (s < 5400) "${s / 60} min" else "${s / 3600} h ${(s % 3600) / 60} min"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
