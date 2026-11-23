@@ -30,6 +30,12 @@ sealed interface Item {
         val exitCode: Int?,
         val running: Boolean,
         val note: String? = null,
+        val startedAt: Long = 0,
+        val finishedAt: Long = 0,
+        /** Live tail of the running command's output, fetched on demand. Not stored. */
+        val live: String? = null,
+        val liveAge: Long? = null,
+        val liveState: String? = null,
     ) : Item
 
     data class Notice(override val id: String, val text: String) : Item
@@ -50,29 +56,50 @@ class ChatState(app: Application) : AndroidViewModel(app) {
     var cwd by mutableStateOf(prefs.getString("cwd", Session.HOME) ?: Session.HOME)
         private set
 
-    private val pending = HashMap<String, String>() // executionId -> output item id
+    private val pending: MutableMap<String, String>
+
+    /** poll executionId -> true while a poll is waiting for its answer */
+    private val polling = HashSet<String>()
+
+    /** Ask Termux for the live tail of a running command's log. Read-only; at most one poll in flight per command. */
+    fun poll(outId: String) {
+        val execId = pending.entries.firstOrNull { it.value == outId }?.key ?: return
+        if (polling.any { pending[it] == "poll:$outId" }) return
+        val d = TermuxRunner.run(getApplication(), Session.pollCommand(execId), false, Session.HOME, logged = false)
+        if (d is Dispatch.Sent) { pending[d.executionId] = "poll:$outId"; polling.add(d.executionId) }
+    }
+
+    private fun persist() = Transcript.save(prefs, items.toList(), pending.filterValues { !it.startsWith("poll:") }, cwd)
 
     init {
+        val loaded = Transcript.load(prefs)
+        items.addAll(loaded.items)
+        pending = loaded.pending
+        // Drop routing for outputs that no longer exist.
+        pending.values.retainAll(items.map { it.id }.toSet())
         viewModelScope.launch {
             TermuxResults.flow.collect { r ->
-                val outId = pending.remove(r.executionId) ?: return@collect
-                val (out, newDir) = Session.split(r.stdout)
-                if (newDir != null) { cwd = newDir; prefs.edit().putString("cwd", newDir).apply() }
-                val body = buildString {
-                    append(Shell.stripAnsi(out))
-                    if (r.stderr.isNotBlank()) {
-                        if (isNotEmpty() && !endsWith("\n")) append('\n')
-                        append(Shell.stripAnsi(r.stderr))
+                // The receiver may already have stored this result while the app was away.
+                val st = Transcript.State(items, pending, null)
+                polling.remove(r.executionId)
+                if (Transcript.apply(st, r, System.currentTimeMillis())) {
+                    st.cwd?.let { cwd = it }
+                    persist()
+                }
+            }
+        }
+        viewModelScope.launch {
+            while (true) {
+                delay(15_000)
+                val now = System.currentTimeMillis()
+                var changed = false
+                items.forEachIndexed { i, it ->
+                    if (it is Item.Output && it.running) {
+                        val n = Transcript.runningNote(it.startedAt, now)
+                        if (n != null && n != it.note) { items[i] = it.copy(note = n); changed = true }
                     }
-                    if (!r.error.isNullOrBlank()) {
-                        if (isNotEmpty() && !endsWith("\n")) append('\n')
-                        append(r.error)
-                    }
-                }.trimEnd()
-                val clipped = if (body.length > MAX_OUTPUT_CHARS) {
-                    "[... earlier output cut ...]\n" + body.takeLast(MAX_OUTPUT_CHARS)
-                } else body
-                replace(outId) { Item.Output(outId, clipped, r.exitCode, running = false) }
+                }
+                if (changed) persist()
             }
         }
     }
@@ -93,19 +120,12 @@ class ChatState(app: Application) : AndroidViewModel(app) {
         when (val d = TermuxRunner.run(ctx, req.command, req.terminal, cwd)) {
             is Dispatch.Sent -> {
                 if (req.terminal) {
-                    items.add(Item.Notice(UUID.randomUUID().toString(), "Opened in a Termux session."))
+                    items.add(Item.Notice(UUID.randomUUID().toString(),
+                        "Opened in a Termux session. Progress and any questions show there; this chat shows no output for it."))
                 } else {
                     val outId = UUID.randomUUID().toString()
                     pending[d.executionId] = outId
-                    items.add(Item.Output(outId, "", null, running = true))
-                    viewModelScope.launch {
-                        delay(20_000)
-                        if (pending.containsKey(d.executionId)) {
-                            replace(outId) {
-                                it.copy(note = "Still waiting. A long command may be fine. If nothing ever comes back, check Setup (?).")
-                            }
-                        }
-                    }
+                    items.add(Item.Output(outId, "", null, running = true, startedAt = System.currentTimeMillis()))
                 }
             }
             is Dispatch.Failed -> {
@@ -118,6 +138,7 @@ class ChatState(app: Application) : AndroidViewModel(app) {
                 items.add(Item.Notice(UUID.randomUUID().toString(), "${d.detail} $hint"))
             }
         }
+        persist()
     }
 
     private fun rememberHistory(cmd: String) {
@@ -126,8 +147,10 @@ class ChatState(app: Application) : AndroidViewModel(app) {
     }
 
     fun clear() {
+        val keep = Transcript.clearKeepingRunning(items.toList())
         items.clear()
-        pending.clear()
+        items.addAll(keep)
+        persist()
     }
 
     fun saveButton(b: UserButton) {
