@@ -1,0 +1,144 @@
+package dev.karim.termuxchat.ui
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import dev.karim.termuxchat.core.Ai
+import dev.karim.termuxchat.core.AiClient
+import dev.karim.termuxchat.core.Session
+import dev.karim.termuxchat.termux.Dispatch
+import dev.karim.termuxchat.termux.TermuxResults
+import dev.karim.termuxchat.termux.TermuxRunner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+
+class AiState(app: Application) : AndroidViewModel(app) {
+    /** Null until the first check finishes. */
+    var server by mutableStateOf<Ai.Server?>(null)
+        private set
+    var checking by mutableStateOf(false)
+        private set
+    var note by mutableStateOf("")
+        private set
+    var scriptBusy by mutableStateOf(false)
+        private set
+    var generating by mutableStateOf(false)
+        private set
+
+    val messages = mutableStateListOf<Ai.Msg>()
+
+    private val scriptIds = HashSet<String>()
+    private var chatJob: Job? = null
+    @Volatile private var conn: HttpURLConnection? = null
+
+    init {
+        viewModelScope.launch {
+            TermuxResults.flow.collect { r ->
+                if (scriptIds.remove(r.executionId)) {
+                    val (out, _) = Session.split(r.stdout)
+                    note = (out + (if (r.stderr.isNotBlank()) "\n" + r.stderr else "") + (r.error?.let { "\n$it" } ?: "")).trim()
+                        .ifEmpty { "Termux finished with exit code ${r.exitCode}." }
+                    scriptBusy = false
+                }
+            }
+        }
+    }
+
+    /** For previews and tests only. */
+    fun showForTest(s: Ai.Server) { server = s }
+
+    fun check() {
+        if (checking) return
+        viewModelScope.launch { refresh() }
+    }
+
+    private suspend fun refresh(): Ai.Server {
+        checking = true
+        val s = withContext(Dispatchers.IO) { AiClient.status() }
+        server = s
+        checking = false
+        return s
+    }
+
+    private fun runScript(script: String): Boolean {
+        return when (val d = TermuxRunner.run(getApplication(), script, false, Session.HOME, logged = false)) {
+            is Dispatch.Sent -> { scriptIds.add(d.executionId); scriptBusy = true; true }
+            is Dispatch.Failed -> { note = d.detail; false }
+        }
+    }
+
+    /** Starts the server only after a fresh check shows the port is free. */
+    fun start() {
+        if (scriptBusy || checking) return
+        viewModelScope.launch {
+            val s = refresh()
+            if (s != Ai.Server.Free) { note = "Not started. " + Ai.describe(s); return@launch }
+            note = "Starting..."
+            if (!runScript(Ai.startScript())) return@launch
+            // Bounded wait for the model to load: at most about two minutes, loopback only.
+            var tries = 0
+            while (tries++ < 40) {
+                delay(3000)
+                val now = refresh()
+                if (now is Ai.Server.Ours || now is Ai.Server.OtherModel || now is Ai.Server.Foreign) break
+                if (!scriptBusy && now == Ai.Server.Free && tries > 3) break
+            }
+        }
+    }
+
+    fun stop() {
+        if (scriptBusy) return
+        note = "Checking that the server is the one this app started..."
+        if (runScript(Ai.stopScript())) {
+            viewModelScope.launch { delay(2500); refresh() }
+        }
+    }
+
+    fun send(text: String) {
+        val t = text.trim()
+        if (t.isEmpty() || generating) return
+        if (server !is Ai.Server.Ours) { note = "Chat needs the ${Ai.NAME} server ready. Tap Check."; return }
+        messages.add(Ai.Msg(true, t))
+        val history = messages.toList()
+        messages.add(Ai.Msg(false, ""))
+        generating = true
+        chatJob = viewModelScope.launch(Dispatchers.IO) {
+            var cancelled = false
+            try {
+                AiClient.chat(history, { chatJob?.isActive == true }, { conn = it }) { piece ->
+                    val i = messages.lastIndex
+                    messages[i] = messages[i].copy(text = messages[i].text + piece)
+                }
+            } catch (e: Throwable) {
+                if (!stopRequested) {
+                    val i = messages.lastIndex
+                    messages[i] = messages[i].copy(text = messages[i].text + "\n[error: " + (e.message ?: e.javaClass.simpleName) + "]")
+                }
+            } finally {
+                conn = null
+                stopRequested = false
+                generating = false
+            }
+        }
+    }
+
+    @Volatile private var stopRequested = false
+
+    /** Stops the reply being written. The server itself keeps running. */
+    fun stopReply() {
+        stopRequested = true
+        val c = conn
+        viewModelScope.launch(Dispatchers.IO) { runCatching { c?.disconnect() } }
+        chatJob?.cancel()
+    }
+
+    fun clearChat() { if (!generating) messages.clear() }
+}
