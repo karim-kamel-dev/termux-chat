@@ -66,4 +66,18 @@ class TranscriptTest {
         assertFalse(Interactive.looksInteractive("pkg update -y && pkg upgrade -y"))
         assertFalse(Interactive.looksInteractive("pkg install -y git"))
     }
+
+    @Test fun shortOutputIsNeverFolded() {
+        assertFalse(dev.karim.termuxchat.ui.Fold.needs("a\nb\nc"))
+        assertFalse(dev.karim.termuxchat.ui.Fold.needs((1..12).joinToString("\n") { "l$it" }))
+    }
+
+    @Test fun longOutputFoldsToTheLastLinesAndKeepsCount() {
+        val text = (1..40).joinToString("\n") { "line $it" }
+        assertTrue(dev.karim.termuxchat.ui.Fold.needs(text))
+        val (hidden, body) = dev.karim.termuxchat.ui.Fold.preview(text)
+        assertEquals(35, hidden)
+        assertEquals((36..40).joinToString("\n") { "line $it" }, body)
+        assertTrue(dev.karim.termuxchat.ui.Fold.needs("x".repeat(2000)))
+    }
 }
