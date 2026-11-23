@@ -146,3 +146,21 @@ object Transcript {
         return "Still running ($t). Tap the arrow for live details."
     }
 }
+
+/** Long finished output is shown as a short preview; the full text is one tap away under the arrow. */
+object Fold {
+    const val MAX_LINES = 12
+    const val MAX_CHARS = 1500
+    const val PREVIEW_LINES = 5
+
+    fun needs(text: String): Boolean = text.count { it == '\n' } + 1 > MAX_LINES || text.length > MAX_CHARS
+
+    /** The last few lines (where errors and results usually are) and how many earlier lines are hidden. */
+    fun preview(text: String): Pair<Int, String> {
+        val lines = text.lines()
+        val keep = lines.takeLast(PREVIEW_LINES)
+        var body = keep.joinToString("\n")
+        if (body.length > MAX_CHARS) body = body.takeLast(MAX_CHARS)
+        return (lines.size - keep.size) to body
+    }
+}
