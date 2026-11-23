@@ -167,7 +167,7 @@ class ScreenshotTest {
     @Test fun aiPageNotRunningAndLinux() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val ai = dev.karim.termuxchat.ui.AiState(app)
-        ai.showForTest(dev.karim.termuxchat.core.Ai.Server.Free)
+        ai.showForTest(dev.karim.termuxchat.core.Ai.Server.Free, "Checked at 00:25:41\n/health: connection refused")
         rule.mainClock.autoAdvance = false
         rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(state(), ai, {}, dev.karim.termuxchat.ui.Page.AI) } }
         rule.mainClock.advanceTimeBy(300); shot("ai_free")
