@@ -243,7 +243,19 @@ private fun ItemView(item: Item, onPoll: (String) -> Unit = {}) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f)) {
                     if (item.running && item.text.isEmpty()) Text("running...", style = Mono.copy(color = C.dim))
-                    if (item.text.isNotEmpty()) SelectionContainer { Text(item.text, style = Mono) }
+                    if (item.text.isNotEmpty()) {
+                        val fold = !item.running && !open && Fold.needs(item.text)
+                        if (fold) {
+                            val (hidden, body) = Fold.preview(item.text)
+                            Text(
+                                "... $hidden earlier lines hidden. Tap the arrow for the full output.",
+                                style = Mono.copy(color = C.dim, fontSize = 12.sp),
+                            )
+                            SelectionContainer { Text(body, style = Mono) }
+                        } else {
+                            SelectionContainer { Text(item.text, style = Mono) }
+                        }
+                    }
                     if (!item.running && item.text.isEmpty()) Text("(no output)", style = Mono.copy(color = C.dim))
                     item.exitCode?.let {
                         if (it != 0) Text("exit $it", style = Mono.copy(color = C.bad, fontSize = 12.sp))
