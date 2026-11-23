@@ -14,6 +14,7 @@ import dev.karim.termuxchat.ui.Item
 import dev.karim.termuxchat.ui.TermuxChatTheme
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.foundation.layout.*
@@ -138,5 +139,17 @@ class ScreenshotTest {
         rule.onAllNodesWithText("\u203A")[2].performClick()
         rule.onAllNodesWithText("\u203A")[2].performClick()
         rule.mainClock.advanceTimeBy(300); shot("details_expanded")
+    }
+
+    @Test fun foldedLongOutput() {
+        val s = state()
+        val long = (1..30).joinToString("\n") { if (it == 30) "E: Unable to fetch some archives, maybe run apt-get update" else "Err:$it https://mirror.example/pool/main/pkg_$it.deb Unable to connect" }
+        s.items.add(Item.Command("c1", "pkg upgrade -y", false))
+        s.items.add(Item.Output("o1", long, 100, false, startedAt = 1000, finishedAt = 43000))
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { ChatScreen(s, {}) } }
+        rule.mainClock.advanceTimeBy(300); shot("fold_collapsed")
+        rule.onAllNodesWithText("\u203A").onLast().performClick()
+        rule.mainClock.advanceTimeBy(300); shot("fold_expanded")
     }
 }
