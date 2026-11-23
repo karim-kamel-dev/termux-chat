@@ -44,6 +44,41 @@ class AiTest {
         assertEquals(Ai.Sse.Skip, Ai.parseSse(""))
     }
 
+    @Test fun nullContentIsNeverShownAsText() {
+        // First chunk from llama-server carries "content": null; org.json would turn that into the word "null".
+        assertEquals(Ai.Sse.Skip, Ai.parseSse("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":null}}]}"))
+        assertEquals(Ai.Sse.Skip, Ai.parseSse("data: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}"))
+        assertEquals(Ai.Sse.Text("null"), Ai.parseSse("data: {\"choices\":[{\"delta\":{\"content\":\"null\"}}]}"))
+    }
+
+    @Test fun settingsDefaultsMatchOldRequestAndCustomOnesAreSent() {
+        val o = org.json.JSONObject(Ai.requestJson(listOf(Ai.Msg(true, "hi"))))
+        assertEquals(400, o.getInt("max_tokens")); assertFalse(o.has("temperature")); assertFalse(o.has("top_k")); assertEquals(1, o.getJSONArray("messages").length())
+        val (st, err) = Ai.parseSettings("0.5", "0.9", "20", "0.05", "1.1", "128", "Answer in Arabic.", "4", "1024")
+        assertNull(err)
+        val o2 = org.json.JSONObject(Ai.requestJson(listOf(Ai.Msg(true, "hi")), st!!))
+        assertEquals(0.5, o2.getDouble("temperature"), 0.0); assertEquals(20, o2.getInt("top_k")); assertEquals(128, o2.getInt("max_tokens"))
+        assertEquals("system", o2.getJSONArray("messages").getJSONObject(0).getString("role"))
+        assertEquals(st, Ai.settingsFromJson(Ai.settingsToJson(st)))
+        assertEquals(Ai.Settings(), Ai.settingsFromJson(null))
+    }
+
+    @Test fun settingsRejectBadValues() {
+        assertNotNull(Ai.parseSettings("abc", "", "", "", "", "400", "", "", "").second)
+        assertNotNull(Ai.parseSettings("", "2", "", "", "", "400", "", "", "").second)
+        assertNotNull(Ai.parseSettings("", "", "", "", "", "0", "", "", "").second)
+        assertNotNull(Ai.parseSettings("", "", "", "", "", "400", "", "99", "").second)
+        assertNotNull(Ai.parseSettings("", "", "", "", "", "400", "", "", "10").second)
+        assertNull(Ai.parseSettings("", "", "", "", "", "", "", "", "").second)
+    }
+
+    @Test fun defaultLaunchIsHisOriginalCommand() {
+        assertEquals("-c 2048", Ai.launchArgs(null, null))
+        assertEquals("-c 1024 -t 4", Ai.launchArgs(1024, 4))
+        assertTrue(Ai.startScript().contains("--host 127.0.0.1 --port 8080 -c 2048"))
+        assertFalse(Ai.startScript().contains(" -t "))
+    }
+
     @Test fun trimKeepsNewestAndAlwaysLast() {
         val h = (1..10).map { Ai.Msg(it % 2 == 1, "x".repeat(900)) }
         val t = Ai.trim(h)
@@ -89,7 +124,7 @@ class AiTest {
         val home = fakeHome(); assumeTrue(home != null); home!!
         val (c1, o1) = sh(home, Ai.startScript())
         assertEquals(o1, 0, c1); assertTrue(o1, o1.startsWith("started pid"))
-        val pid = o1.removePrefix("started pid ").trim().toInt()
+        val pid = o1.substringAfter("started pid ").substringBefore(" ").toInt()
         assertTrue(File("/proc/$pid").exists())
         // second start refuses, no second process
         val (c2, o2) = sh(home, Ai.startScript())
@@ -100,6 +135,17 @@ class AiTest {
         Thread.sleep(300)
         assertFalse(File("/proc/$pid/stat").exists() && File("/proc/$pid/stat").readText().split(" ")[2] != "Z")
         assertFalse(File(home, ".cache/termux-chat/llama.pid").exists())
+    }
+
+    @Test fun customLaunchOptionsStartAndStopOwnProcessOnly() {
+        val home = fakeHome(); assumeTrue(home != null); home!!
+        val (c1, o1) = sh(home, Ai.startScript(1024, 4))
+        assertEquals(o1, 0, c1); assertTrue(o1, o1.contains("-c 1024 -t 4"))
+        val pid = o1.substringAfter("started pid ").substringBefore(" ").toInt()
+        assertTrue(File("/proc/$pid/cmdline").readText().replace('\u0000', ' ').endsWith("--port 8080 -c 1024 -t 4 "))
+        val (c2, o2) = sh(home, Ai.startScript()); assertEquals(o2, 3, c2)
+        val (c3, o3) = sh(home, Ai.stopScript()); assertEquals(o3, 0, c3); assertTrue(o3, o3.startsWith("stopped"))
+        assertFalse(File(home, ".cache/termux-chat/llama.cmd").exists())
     }
 
     @Test fun stopRefusesWithoutRecordAndForForeignOrReusedPid() {
