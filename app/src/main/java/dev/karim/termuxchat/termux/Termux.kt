@@ -79,8 +79,8 @@ object TermuxRunner {
         return try {
             context.startService(buildIntent(command, terminal, if (terminal) null else pending, cwd))
             Dispatch.Sent(id)
-        } catch (e: Exception) {
-            Dispatch.Failed(Reason.REFUSED, e.localizedMessage ?: e.javaClass.simpleName)
+        } catch (e: Throwable) {
+            Dispatch.Failed(Reason.REFUSED, e.javaClass.simpleName + ": " + (e.localizedMessage ?: ""))
         }
     }
 }
