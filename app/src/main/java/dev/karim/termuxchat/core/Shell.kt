@@ -2,7 +2,7 @@ package dev.karim.termuxchat.core
 
 /** Pure helpers for building shell commands safely. No Android dependencies. */
 object Shell {
-    private val placeholder = Regex("\\{([a-zA-Z_][a-zA-Z0-9_]*)}")
+    private val placeholder = Regex("\\{([a-zA-Z_][a-zA-Z0-9_]*)\\}")
 
     /** Names of {placeholders} in a template, in order of first appearance, without duplicates. */
     fun paramNames(template: String): List<String> =
