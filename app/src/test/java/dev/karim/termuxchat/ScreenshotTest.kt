@@ -158,7 +158,7 @@ class ScreenshotTest {
         val ai = dev.karim.termuxchat.ui.AiState(app)
         ai.showForTest(dev.karim.termuxchat.core.Ai.Server.Ours("/data/data/com.termux/files/home/llama.cpp/models/qwen1.5b.gguf"))
         ai.messages.add(dev.karim.termuxchat.core.Ai.Msg(true, "What is a symlink?"))
-        ai.messages.add(dev.karim.termuxchat.core.Ai.Msg(false, "A symlink is a file that points to another file or folder."))
+        ai.messages.add(dev.karim.termuxchat.core.Ai.Msg(false, "A symlink is a file that points to another file or folder.", 3200, 9100, 11))
         rule.mainClock.autoAdvance = false
         rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(state(), ai, {}, dev.karim.termuxchat.ui.Page.AI) } }
         rule.mainClock.advanceTimeBy(300); shot("ai_page")
@@ -173,5 +173,16 @@ class ScreenshotTest {
         rule.mainClock.advanceTimeBy(300); shot("ai_free")
         rule.onNodeWithText("Linux").performClick()
         rule.mainClock.advanceTimeBy(300); shot("linux_page")
+    }
+
+    @Test fun aiSettingsPage() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val ai = dev.karim.termuxchat.ui.AiState(app)
+        ai.showForTest(dev.karim.termuxchat.core.Ai.Server.Ours("/x/qwen1.5b.gguf"))
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(state(), ai, {}, dev.karim.termuxchat.ui.Page.AI) } }
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Settings").performClick()
+        rule.mainClock.advanceTimeBy(300); shot("ai_settings")
     }
 }
