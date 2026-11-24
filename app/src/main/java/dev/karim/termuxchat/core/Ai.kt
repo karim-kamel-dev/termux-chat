@@ -104,10 +104,48 @@ object Ai {
 
     /** Raw facts of one check, shown under the status so a re-check is never silent. */
     fun detail(health: Probe, props: Probe?): String =
-        one("/health", health) + (if (props != null) "\n" + one("/props", props).take(160) else "")
+        one("/health", health) + (if (props != null) "\n" + one("/props", props).take(160) + "\n" + templateInfo(props) else "")
+
+    // ---- model files (read-only listing; the app never starts anything) ----
+
+    /** Read-only: prints the names of the .gguf files in the models folder, one per line. Starts nothing. */
+    fun listModelsScript(): String = "for f in \"\$HOME\"/llama.cpp/models/*.gguf \"\$HOME\"/llama.cpp/models/*.GGUF; do [ -f \"\$f\" ] && printf '%s\\n' \"\${f##*/}\"; done; true"
+    /** File names from the listing. Spaces and other ordinary characters are fine (the command quotes them). A name containing a line break cannot be listed. */
+    fun parseModelList(out: String): List<String> = out.lines().map { it.trim('\r') }
+        .filter { it.isNotBlank() && it.length <= 200 && !it.startsWith(".") && !it.contains('/') && it.none { c -> c.isISOControl() } && it.lowercase().endsWith(".gguf") }
+        .distinct().sorted()
+    private fun shq(s: String) = "'" + s.replace("'", "'\\''") + "'"
+    /** The command to paste into Termux for one listed file, same shape as the user's own, with the file name shell-quoted. Null for a name that cannot be quoted safely. */
+    fun launchCommand(file: String): String? =
+        if (file.isBlank() || file.contains('/') || file.any { it.isISOControl() } || !file.lowercase().endsWith(".gguf")) null
+        else "\$HOME/$BIN_REL -m \"\$HOME\"/llama.cpp/models/${shq(file)} --host $HOST --port $PORT -c $CTX"
+
+    /** Read-only diagnostic from GET /props: does the server expose a chat template, and which end/begin tokens does it name. Says nothing about runtime behaviour. */
+    fun templateInfo(props: Probe?): String {
+        if (props?.code != 200) return "template: /props not available"
+        val o = runCatching { JSONObject(props.body) }.getOrNull() ?: return "template: /props unreadable"
+        val t = if (o.has("chat_template") && !o.isNull("chat_template")) o.optString("chat_template") else ""
+        val toks = listOf("bos_token", "eos_token").filter { o.has(it) && !o.isNull(it) }.joinToString(", ") { it + "=" + o.optString(it).take(30) }
+        val head = if (t.isBlank()) "template: not shown by /props" else "template: " + t.length + " chars, starts: " + t.take(200).replace('\n', ' ')
+        return head + (if (toks.isNotEmpty()) "\ntokens: $toks" else "\ntokens: not shown by /props")
+    }
+
+    /** Karim's wording for the default instruction. Shown and editable in Settings; sent first in every chat. */
+    const val DEFAULT_SYSTEM = "Answer directly and practically, without introductions, apologies or disclaimers. Focus on realistic, direct advice. Keep points ordered and short."
+
+    /** One short, plain line for the status bar. Technical detail stays behind a tap. */
+    fun friendly(s: Server?, checking: Boolean): String = when {
+        checking -> "Checking..."
+        s == null -> "Not checked yet. Press Check."
+        s == Server.Free -> "Server is stopped. Start it in Termux, then press Check."
+        s == Server.Loading -> "Loading the model, wait a moment."
+        s is Server.Ours -> "Ready."
+        s is Server.OtherModel -> "A server is running with a different model."
+        else -> "Cannot reach the model server."
+    }
 
     fun describe(s: Server): String = when (s) {
-        Server.Free -> "Not running. Nothing is listening on port $PORT. Press Start, or start it in Termux, then Check."
+        Server.Free -> "Not running. Nothing is listening on port $PORT. Start it in Termux, then Check."
         Server.Loading -> "Port $PORT says: loading model. Wait a moment, then Check."
         is Server.Ours -> "Ready. llama-server with $MODEL_FILE."
         is Server.OtherModel -> "A llama-server is running on port $PORT, but with a different model file (${s.modelPath.substringAfterLast('/')}). Not touched."
@@ -127,7 +165,7 @@ object Ai {
      */
     data class Settings(
         val temperature: Double? = null, val topP: Double? = null, val topK: Int? = null, val minP: Double? = null,
-        val repeatPenalty: Double? = null, val maxTokens: Int = 400, val system: String = "",
+        val repeatPenalty: Double? = null, val maxTokens: Int = 400, val system: String = DEFAULT_SYSTEM,
         val threads: Int? = null, val ctx: Int? = null,
     )
 
@@ -160,7 +198,7 @@ object Ai {
         val o = runCatching { JSONObject(j ?: "") }.getOrNull() ?: return Settings()
         fun dd(k: String) = if (o.has(k) && !o.isNull(k)) o.optDouble(k).takeIf { !it.isNaN() } else null
         fun ii(k: String) = if (o.has(k) && !o.isNull(k)) o.optInt(k) else null
-        return Settings(dd("temperature"), dd("top_p"), ii("top_k"), dd("min_p"), dd("repeat_penalty"), ii("max_tokens") ?: 400, o.optString("system", ""), ii("threads"), ii("ctx"))
+        return Settings(dd("temperature"), dd("top_p"), ii("top_k"), dd("min_p"), dd("repeat_penalty"), ii("max_tokens") ?: 400, o.optString("system", DEFAULT_SYSTEM), ii("threads"), ii("ctx"))
     }
 
     /** Keep the newest messages that fit in about [maxChars], always including the last one. Context is only $CTX tokens. */
