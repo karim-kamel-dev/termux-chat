@@ -58,7 +58,7 @@ class TranscriptTest {
         assertNull(Transcript.runningNote(1000, 1000 + 19_000))
         val n = Transcript.runningNote(1000, 1000 + 200_000)!!
         assertTrue(n.contains("3 min"))
-        assertTrue(n.contains("live details"))
+        assertTrue(n.contains("may still be running or may have ended"))
         assertNull(Transcript.runningNote(0, 500_000))
     }
 
