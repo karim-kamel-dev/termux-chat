@@ -205,6 +205,19 @@ class ScreenshotTest {
         rule.mainClock.advanceTimeBy(300); shot("termux_tasks_confirm")
     }
 
+    @Test fun linuxDesktop() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val ai = dev.karim.termuxchat.ui.AiState(app)
+        ai.showLinuxForTest(dev.karim.termuxchat.core.Linux.parse("arch=aarch64\nandroid=16\nsdk=36\nfree_kb=11534336\nram_mb=7600\nproot_distro=yes\ninstalled=ubuntu,\n"))
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(state(), ai, {}, dev.karim.termuxchat.ui.Page.LINUX) } }
+        rule.mainClock.advanceTimeBy(300); shot("linux_desktop_icons")
+        rule.onNodeWithText("Update").performClick()
+        rule.mainClock.advanceTimeBy(300); shot("linux_desktop_commands")
+        rule.onAllNodesWithText("Run")[1].performClick()
+        rule.mainClock.advanceTimeBy(300); shot("linux_desktop_confirm")
+    }
+
     @Test fun aiPage() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val ai = dev.karim.termuxchat.ui.AiState(app)
