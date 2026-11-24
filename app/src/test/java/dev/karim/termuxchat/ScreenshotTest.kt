@@ -153,6 +153,23 @@ class ScreenshotTest {
         rule.mainClock.advanceTimeBy(300); shot("fold_expanded")
     }
 
+    @Test fun aiProcessBox() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val ai = dev.karim.termuxchat.ui.AiState(app)
+        ai.showForTest(dev.karim.termuxchat.core.Ai.Server.Ours("/data/data/com.termux/files/home/llama.cpp/models/qwen1.5b.gguf"))
+        ai.messages.add(dev.karim.termuxchat.core.Ai.Msg(true, "What is a symlink?"))
+        ai.messages.add(dev.karim.termuxchat.core.Ai.Msg(false, "A symlink is a file that points to another file or folder.", 3200, 9100, 11))
+        val st = state()
+        st.items.add(Item.Command("m1", "/data/data/com.termux/files/home/llama.cpp/build/bin/llama-server -m /data/data/com.termux/files/home/llama.cpp/models/qwen1.5b.gguf --host 127.0.0.1 --port 8080 -c 2048", false))
+        st.items.add(Item.Output("m2", "", null, true, startedAt = System.currentTimeMillis() - 79_000,
+            live = "srv  load_model: loading model '/data/data/com.termux/files/home/llama.cpp/models/qwen1.5b.gguf'\nsrv  load_model: initializing slots, n_slots = 4\nsrv  main: server is listening on http://127.0.0.1:8080\nslot launch_slot_: id 0 | task 0 | processing task\nerror: failed to decode token 12 (example error line)", liveAge = 2))
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(st, ai, {}, dev.karim.termuxchat.ui.Page.AI) } }
+        rule.mainClock.advanceTimeBy(300); shot("ai_process_collapsed")
+        rule.onNodeWithText("termux", substring = true).performClick()
+        rule.mainClock.advanceTimeBy(500); shot("ai_process_expanded")
+    }
+
     @Test fun aiPage() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val ai = dev.karim.termuxchat.ui.AiState(app)
