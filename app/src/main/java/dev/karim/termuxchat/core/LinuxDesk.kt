@@ -17,6 +17,11 @@ object LinuxDesk {
         else -> "Ubuntu: not installed yet. Install it in Termux first."
     }
 
+    /** The built-in X11 display screen comes from upstream Termux:X11 (GPL v3) and only exists in builds that include it. */
+    const val DISPLAY_ACTIVITY = "com.termux.x11.MainActivity"
+    const val DISPLAY_SERVER_LINE = "termux-x11 :0"
+    const val DISPLAY_NOTE = "This build has no display built in."
+
     private fun shq(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
     /** Runs one command inside the installed Ubuntu. Syntax per the proot-distro README; not yet tried on his phone. */
