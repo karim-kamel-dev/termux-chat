@@ -151,7 +151,7 @@ private fun SliderField(label: String, hint: String, value: String, onChange: (S
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = Mono.copy(color = C.text, fontSize = 12.sp), modifier = Modifier.weight(1f))
-            Text(if (isDefault) "Default" else (num?.let { fmt(it) } ?: value), style = Mono.copy(color = if (isDefault) C.dim else C.accent, fontSize = 13.sp))
+            Text(if (isDefault) "Default: server decides" else (num?.let { fmt(it) } ?: value), style = Mono.copy(color = if (isDefault) C.dim else C.accent, fontSize = 13.sp))
             if (startAt != null) Text(
                 if (isDefault) "  Set" else "  Default",
                 style = Mono.copy(color = C.accent, fontSize = 12.sp),
@@ -163,7 +163,7 @@ private fun SliderField(label: String, hint: String, value: String, onChange: (S
             value = (num ?: startAt?.toFloatOrNull() ?: lo).coerceIn(lo, hi),
             onValueChange = { onChange(fmt(it)) },
             valueRange = lo..hi,
-            steps = (((hi - lo) / step).toInt() - 1).coerceAtLeast(0),
+            steps = (((hi - lo) / step).toInt() - 1).let { if (it > 60) 0 else it.coerceAtLeast(0) },
             enabled = !isDefault,
             colors = androidx.compose.material3.SliderDefaults.colors(
                 thumbColor = C.accent, activeTrackColor = C.accent, inactiveTrackColor = C.line,
@@ -190,7 +190,7 @@ fun AiSettings(ai: AiState, onClose: () -> Unit) {
     var err by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp)) {
         Text("Reply settings (sent with every message; Default = the server decides)", style = Mono.copy(color = C.accent, fontSize = 12.sp))
-        SliderField("Max reply length (tokens)", "Hard cap on one reply. Lower = replies end sooner, so they finish faster.", maxT, { maxT = it }, 50f, 2000f, 50f, 0, null)
+        SliderField("Max reply length (tokens)", "Hard cap on one reply. Lower = replies end sooner, so they finish faster.", maxT, { maxT = it }, 1f, 2048f, 1f, 0, null)
         SliderField("Temperature", "Higher = more varied and creative, lower = more predictable.", temp, { temp = it }, 0f, 2f, 0.05f, 2, "0.8")
         SliderField("Top-p", "Only consider the most likely words that add up to this share.", topP, { topP = it }, 0f, 1f, 0.05f, 2, "0.95")
         SliderField("Top-k", "Only consider this many most likely words. 0 turns it off.", topK, { topK = it }, 0f, 200f, 1f, 0, "40")
