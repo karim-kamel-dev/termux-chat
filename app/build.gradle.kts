@@ -40,7 +40,7 @@ android {
     targetCompatibility = JavaVersion.VERSION_11
   }
   buildFeatures { compose = true }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions { unitTests { isIncludeAndroidResources = true; all { it.maxHeapSize = "1024m" } } }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = false
