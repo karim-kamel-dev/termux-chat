@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -55,9 +56,46 @@ fun Root(chat: ChatState, ai: AiState, onRequestPermission: () -> Unit, initial:
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when (page) {
                 Page.TERMUX -> ChatScreen(chat, onRequestPermission)
-                Page.AI -> AiScreen(ai)
+                Page.AI -> AiScreen(ai, chat)
                 Page.LINUX -> LinuxScreen()
             }
+        }
+    }
+}
+
+/**
+ * The Termux process box: the newest running command (or the newest finished one) from the Termux tab, shown above the chat.
+ * Collapsed it is two tiny translucent lines; tap to make it white and larger. While open and running it refreshes every 4 s
+ * (the same read-only poll the Termux tab uses), open or collapsed, only while this page is showing and the command runs.
+ */
+@Composable
+private fun ProcessStrip(chat: ChatState) {
+    val outs = chat.items.filterIsInstance<Item.Output>()
+    val o = outs.lastOrNull { it.running } ?: outs.lastOrNull() ?: return
+    val idx = chat.items.indexOfFirst { it.id == o.id }
+    val cmd = (chat.items.getOrNull(idx - 1) as? Item.Command)?.text.orEmpty()
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(o.id, o.running) {
+        if (o.running) {
+            // Live: while this page is on screen and the command is running, ask Termux for its tail every 4 s (one request in flight at a time).
+            while (true) { chat.poll(o.id); kotlinx.coroutines.delay(4000) }
+        }
+    }
+    val body = (o.live ?: o.text).ifBlank { if (o.running) "waiting for output..." else "(no output)" }
+    val lines = body.lines().filter { it.isNotBlank() }
+    val state = if (o.running) "running" else "finished" + (o.exitCode?.let { " (exit $it)" } ?: "")
+    val label = "termux  \u00B7  " + state + "  \u00B7  " + cmd.take(60).replace('\n', ' ') + (if (open) "  \u00B7  tap to close" else "")
+    val tone = if (open) Color.White else Color.White.copy(alpha = 0.35f)
+    Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 14.dp, vertical = 3.dp)) {
+        Text(label, style = Mono.copy(color = tone, fontSize = if (open) 11.sp else 9.sp, lineHeight = if (open) 14.sp else 11.sp), maxLines = 1)
+        if (open) {
+            val sc = androidx.compose.foundation.rememberScrollState()
+            LaunchedEffect(body) { sc.scrollTo(sc.maxValue) }
+            Box(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(sc).padding(top = 3.dp)) {
+                Text(lines.takeLast(80).joinToString("\n"), style = Mono.copy(color = tone, fontSize = 12.sp, lineHeight = 16.sp))
+            }
+        } else {
+            Text(lines.takeLast(2).joinToString("\n"), style = Mono.copy(color = tone, fontSize = 9.sp, lineHeight = 11.sp), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
 }
@@ -136,7 +174,7 @@ fun AiSettings(ai: AiState, onClose: () -> Unit) {
 }
 
 @Composable
-fun AiScreen(ai: AiState) {
+fun AiScreen(ai: AiState, chat: ChatState? = null) {
     var input by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
@@ -171,6 +209,7 @@ fun AiScreen(ai: AiState) {
             Box(Modifier.fillMaxWidth().weight(1f)) { AiSettings(ai) { showSettings = false } }
             return@Column
         }
+        if (chat != null) ProcessStrip(chat)
         Box(Modifier.fillMaxWidth().weight(1f)) {
             if (ai.messages.isEmpty()) {
                 Text(
