@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.karim.termuxchat.core.LinuxDesk
+import dev.karim.termuxchat.core.RunRequest
 import dev.karim.termuxchat.core.Ai
 import dev.karim.termuxchat.core.Linux
 
@@ -72,7 +74,7 @@ fun Root(chat: ChatState, ai: AiState, onRequestPermission: () -> Unit, initial:
                     }
                 }
                 Page.AI -> AiScreen(ai, chat)
-                Page.LINUX -> LinuxScreen(ai)
+                Page.LINUX -> LinuxScreen(ai, chat)
             }
         }
     }
@@ -153,23 +155,66 @@ private fun TasksPanel(chat: ChatState, onClose: () -> Unit) {
 }
 
 @Composable
-fun LinuxScreen(ai: AiState) {
+fun LinuxScreen(ai: AiState, chat: ChatState) {
     val info = ai.linuxInfo
+    val name = LinuxDesk.ubuntuName(info)
+    val ready = name != null
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirm by remember { mutableStateOf<String?>(null) }
+    var sent by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Linux  \u00B7  Ubuntu", style = Mono.copy(color = C.accent, fontSize = 15.sp))
-        Text(
-            if (info == null) "Not checked yet." else "Last check:",
-            style = Mono.copy(color = C.text),
-        )
-        if (info != null) Linux.summary(info).forEach { Text(it, style = Mono.copy(color = C.text, fontSize = 13.sp)) }
-        if (ai.linuxNote.isNotBlank()) Text(ai.linuxNote, style = Mono.copy(color = C.dim, fontSize = 12.sp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallButton(if (ai.linuxBusy) "Checking..." else "Check", !ai.linuxBusy) { ai.checkLinux() }
+        Row(Modifier.fillMaxWidth().border(1.dp, C.line, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text((if (ready) "\u25CF " else "\u25CB ") + LinuxDesk.status(info), style = Mono.copy(color = if (ready) C.accent else C.dim, fontSize = 13.sp, lineHeight = 17.sp), modifier = Modifier.weight(1f))
+            Text(if (ai.linuxBusy) "Checking..." else "Check", style = Mono.copy(color = if (ai.linuxBusy) C.dim else C.accent, fontSize = 13.sp),
+                modifier = Modifier.clickable(enabled = !ai.linuxBusy) { ai.checkLinux() }.padding(8.dp))
         }
-        Text(
-            "Check only reads: your Android version, free space, and whether proot-distro and Ubuntu are already in Termux. Nothing is installed or downloaded from this page.",
-            style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 14.sp),
-        )
+        if (ai.linuxNote.isNotBlank()) Text(ai.linuxNote, style = Mono.copy(color = C.dim, fontSize = 12.sp))
+        val cur = open?.let { LinuxDesk.tile(it) }
+        if (cur == null) {
+            LinuxDesk.tiles.chunked(3).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { t ->
+                        Column(Modifier.weight(1f).border(1.dp, if (ready) C.accent else C.line, RoundedCornerShape(14.dp))
+                            .clickable(enabled = ready) { open = t.id; confirm = null; sent = "" }.padding(vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(t.glyph, style = Mono.copy(color = if (ready) C.accent else C.dim, fontSize = 26.sp))
+                            Text(t.label, style = Mono.copy(color = if (ready) C.text else C.dim, fontSize = 12.sp), modifier = Modifier.padding(top = 6.dp))
+                        }
+                    }
+                    repeat(3 - row.size) { Box(Modifier.weight(1f)) {} }
+                }
+            }
+            Text(if (ready) "Tap an icon. Nothing runs until you tap a button." else "The icons turn on after the Check finds Ubuntu.", style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 14.sp))
+            if (!ready) {
+                Text("Install it from the Termux tab, by pasting these yourself:", style = Mono.copy(color = C.text, fontSize = 12.sp))
+                SelectionContainer { Text("pkg install proot-distro\nproot-distro install ubuntu", style = Mono.copy(color = C.accent, fontSize = 12.sp)) }
+                Text("Download size is not known yet and the exact commands depend on your proot-distro version. This page installs nothing.", style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+            }
+        } else {
+            Text(cur.glyph + "  " + cur.label, style = Mono.copy(color = C.accent, fontSize = 16.sp))
+            if (cur.id == "terminal") {
+                Text("Opens an Ubuntu shell in a Termux session, only when you tap.", style = Mono.copy(color = C.dim, fontSize = 11.sp))
+                SmallButton("Open Terminal") { chat.run(RunRequest(LinuxDesk.loginCommand(name ?: "ubuntu"), true)); sent = "Opened in Termux." }
+            }
+            cur.cmds.forEach { c ->
+                Column(Modifier.fillMaxWidth().border(1.dp, C.line, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(c.label, style = Mono.copy(color = C.text, fontSize = 14.sp))
+                    Text(c.command + "   (inside Ubuntu)", style = Mono.copy(color = C.dim, fontSize = 11.sp))
+                    if (confirm == c.command) {
+                        Text("This changes Ubuntu. Run it?", style = Mono.copy(color = C.text, fontSize = 11.sp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SmallButton("Yes, run") { chat.run(RunRequest(LinuxDesk.inUbuntu(name ?: "ubuntu", c.command), false)); confirm = null; sent = "Sent to Termux. The result shows on the Termux page." }
+                            SmallButton("Cancel") { confirm = null }
+                        }
+                    } else SmallButton("Run") {
+                        if (c.confirm) confirm = c.command
+                        else { chat.run(RunRequest(LinuxDesk.inUbuntu(name ?: "ubuntu", c.command), false)); sent = "Sent to Termux. The result shows on the Termux page." }
+                    }
+                }
+            }
+            if (sent.isNotBlank()) Text(sent, style = Mono.copy(color = C.accent, fontSize = 12.sp))
+            SmallButton("Back") { open = null; confirm = null; sent = "" }
+        }
     }
 }
 
