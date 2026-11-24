@@ -58,9 +58,18 @@ fun Root(chat: ChatState, ai: AiState, onRequestPermission: () -> Unit, initial:
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when (page) {
-                Page.TERMUX -> Column(Modifier.fillMaxSize()) {
-                    ProcessStrip(chat)
-                    Box(Modifier.fillMaxWidth().weight(1f)) { ChatScreen(chat, onRequestPermission) }
+                Page.TERMUX -> {
+                    var showTasks by rememberSaveable { mutableStateOf(false) }
+                    Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                            Box(Modifier.weight(1f)) { ProcessStrip(chat) }
+                            Text("Tasks", style = Mono.copy(color = C.accent, fontSize = 12.sp),
+                                modifier = Modifier.clickable { showTasks = !showTasks; if (showTasks) chat.listTasks() }.padding(horizontal = 14.dp, vertical = 6.dp))
+                        }
+                        Box(Modifier.fillMaxWidth().weight(1f)) {
+                            if (showTasks) TasksPanel(chat) { showTasks = false } else ChatScreen(chat, onRequestPermission)
+                        }
+                    }
                 }
                 Page.AI -> AiScreen(ai, chat)
                 Page.LINUX -> LinuxScreen(ai)
@@ -89,7 +98,7 @@ private fun ProcessStrip(chat: ChatState) {
     }
     val body = (o.live ?: o.text).ifBlank { if (o.running) "waiting for output..." else "(no output)" }
     val lines = body.lines().filter { it.isNotBlank() }
-    val state = if (o.running) "running" else "finished" + (o.exitCode?.let { " (exit $it)" } ?: "")
+    val state = Transcript.stateLabel(o.running, o.exitCode, o.startedAt, System.currentTimeMillis(), o.liveAge)
     val label = "termux  \u00B7  " + state + "  \u00B7  " + cmd.take(60).replace('\n', ' ') + (if (open) "  \u00B7  tap to close" else "")
     val tone = if (open) Color.White else Color.White.copy(alpha = 0.35f)
     Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 14.dp, vertical = 3.dp)) {
@@ -103,6 +112,43 @@ private fun ProcessStrip(chat: ChatState) {
         } else {
             Text(lines.takeLast(2).joinToString("\n"), style = Mono.copy(color = tone, fontSize = 9.sp, lineHeight = 11.sp), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
+    }
+}
+
+/** What really runs in Termux right now, with one explicit Stop per process. Stopping needs a second tap on the same row. */
+@Composable
+private fun TasksPanel(chat: ChatState, onClose: () -> Unit) {
+    var confirm by remember { mutableStateOf<Long?>(null) }
+    val list = chat.tasks
+    Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Tasks in Termux", style = Mono.copy(color = C.accent, fontSize = 15.sp))
+        Text("This is what Termux says is running right now. The lines in the chat history may be older than this.", style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 14.sp))
+        if (chat.tasksNote.isNotBlank()) Text(chat.tasksNote, style = Mono.copy(color = C.text, fontSize = 12.sp))
+        list?.forEach { p ->
+            Column(Modifier.fillMaxWidth().border(1.dp, C.line, RoundedCornerShape(8.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text((if (p.cmd.contains("llama-server")) "model server  \u00B7  " else "") + "process " + p.pid, style = Mono.copy(color = C.accent, fontSize = 12.sp))
+                Text(p.cmd.take(160), style = Mono.copy(color = C.text, fontSize = 11.sp, lineHeight = 14.sp))
+                if (confirm == p.pid) {
+                    val again = chat.stopAsked.contains(p.pid)
+                    Text(
+                        if (again) "It was asked to stop and is still here. Force stop ends it immediately; anything unsaved in it is lost."
+                        else "Stop this process? Anything unsaved in it is lost.",
+                        style = Mono.copy(color = C.text, fontSize = 11.sp, lineHeight = 14.sp),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SmallButton(if (again) "Yes, force stop" else "Yes, stop", !chat.tasksBusy) { chat.stopTask(p, again); confirm = null }
+                        SmallButton("Cancel") { confirm = null }
+                    }
+                } else {
+                    SmallButton(if (chat.stopAsked.contains(p.pid)) "Force stop..." else "Stop...", !chat.tasksBusy) { confirm = p.pid }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallButton(if (chat.tasksBusy) "Working..." else "Refresh", !chat.tasksBusy) { chat.listTasks() }
+            SmallButton("Back") { onClose() }
+        }
+        Text("Clear only removes lines from this screen and stops nothing. Stop here is the only thing that ends a process, and only the one you tapped.", style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
     }
 }
 
