@@ -76,12 +76,31 @@ class AiState(app: Application, private val chatFn: (List<Ai.Msg>, Ai.Settings, 
     }
 
     private val scriptIds = HashSet<String>()
+    private val listIds = HashSet<String>()
+    var models by mutableStateOf<List<String>?>(null)
+    var modelsNote by mutableStateOf("")
+    /** Read-only: lists .gguf files in the models folder. Never starts, stops or changes anything. */
+    fun listModels() {
+        if (scriptBusy) return
+        modelsNote = "Looking..."
+        when (val d = TermuxRunner.run(getApplication(), Ai.listModelsScript(), false, Session.HOME, logged = false)) {
+            is Dispatch.Sent -> { listIds.add(d.executionId); scriptBusy = true }
+            is Dispatch.Failed -> modelsNote = d.detail
+        }
+    }
     private var chatJob: Job? = null
     @Volatile private var conn: HttpURLConnection? = null
 
     init {
         viewModelScope.launch {
             TermuxResults.flow.collect { r ->
+                if (listIds.remove(r.executionId)) {
+                    val (out, _) = Session.split(r.stdout)
+                    val l = Ai.parseModelList(out)
+                    models = l; scriptBusy = false
+                    modelsNote = r.error ?: if (l.isEmpty()) "No .gguf files found in ~/llama.cpp/models." else ""
+                    return@collect
+                }
                 if (scriptIds.remove(r.executionId)) {
                     val (out, _) = Session.split(r.stdout)
                     note = (out + (if (r.stderr.isNotBlank()) "\n" + r.stderr else "") + (r.error?.let { "\n$it" } ?: "")).trim()
