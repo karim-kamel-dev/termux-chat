@@ -3,6 +3,8 @@ package dev.karim.termuxchat.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -137,6 +139,41 @@ private fun Field(label: String, hint: String, value: String, onChange: (String)
     }
 }
 
+/** A number the user drags instead of typing. The value stays text: blank = "Default" (nothing is sent), so saving and parsing are unchanged. */
+@Composable
+private fun SliderField(label: String, hint: String, value: String, onChange: (String) -> Unit, lo: Float, hi: Float, step: Float, decimals: Int, startAt: String?) {
+    fun fmt(x: Float): String {
+        val r = Math.round(x / step) * step
+        return if (decimals == 0) r.toInt().toString() else String.format(java.util.Locale.US, "%." + decimals + "f", r)
+    }
+    val isDefault = value.isBlank() && startAt != null
+    val num = value.trim().toFloatOrNull()
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = Mono.copy(color = C.text, fontSize = 12.sp), modifier = Modifier.weight(1f))
+            Text(if (isDefault) "Default: server decides" else (num?.let { fmt(it) } ?: value), style = Mono.copy(color = if (isDefault) C.dim else C.accent, fontSize = 13.sp))
+            if (startAt != null) Text(
+                if (isDefault) "  Set" else "  Default",
+                style = Mono.copy(color = C.accent, fontSize = 12.sp),
+                modifier = Modifier.clickable { onChange(if (isDefault) startAt else "") }.padding(horizontal = 6.dp, vertical = 6.dp),
+            )
+        }
+        Text(hint, style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+        androidx.compose.material3.Slider(
+            value = (num ?: startAt?.toFloatOrNull() ?: lo).coerceIn(lo, hi),
+            onValueChange = { onChange(fmt(it)) },
+            valueRange = lo..hi,
+            steps = (((hi - lo) / step).toInt() - 1).let { if (it > 60) 0 else it.coerceAtLeast(0) },
+            enabled = !isDefault,
+            colors = androidx.compose.material3.SliderDefaults.colors(
+                thumbColor = C.accent, activeTrackColor = C.accent, inactiveTrackColor = C.line,
+                disabledThumbColor = C.dim, disabledActiveTrackColor = C.line, disabledInactiveTrackColor = C.line,
+                activeTickColor = C.accent, inactiveTickColor = C.line, disabledActiveTickColor = C.line, disabledInactiveTickColor = C.line,
+            ),
+        )
+    }
+}
+
 @Composable
 fun AiSettings(ai: AiState, onClose: () -> Unit) {
     val s = ai.settings
@@ -152,23 +189,45 @@ fun AiSettings(ai: AiState, onClose: () -> Unit) {
     var ctx by remember { mutableStateOf(t(s.ctx)) }
     var err by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp)) {
-        Text("Reply settings (sent with every message; blank = server default)", style = Mono.copy(color = C.accent, fontSize = 12.sp))
-        Field("Max reply length (tokens)", "Hard cap on one reply. Lower = replies end sooner, so they finish faster. Default 400.", maxT, { maxT = it })
-        Field("Temperature", "Higher = more varied and creative, lower = more predictable. 0 to 2.", temp, { temp = it })
-        Field("Top-p", "Only consider the most likely words that add up to this share. 0 to 1.", topP, { topP = it })
-        Field("Top-k", "Only consider this many most likely words. 0 turns it off.", topK, { topK = it })
-        Field("Min-p", "Drop words much less likely than the best one. 0 to 1.", minP, { minP = it })
-        Field("Repeat penalty", "Above 1 discourages repeating itself. 0.5 to 2.", rep, { rep = it })
-        Field("System instruction", "Sent first in every chat, e.g. the language or style you want.", sys, { sys = it }, multiline = true)
-        Text("Server options (only used when you press Start in this app)", style = Mono.copy(color = C.accent, fontSize = 12.sp, lineHeight = 16.sp), modifier = Modifier.padding(top = 10.dp))
-        Text("A server you started yourself in Termux keeps its own settings and is never restarted from here. Blank = your original command.", style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
-        Field("Threads (-t)", "CPU threads used for the model. More is not always faster on a phone. 1 to 32. Blank = server default.", thr, { thr = it })
-        Field("Context (-c)", "How much conversation the model can hold. Bigger uses more memory. 256 to 8192. Blank = 2048.", ctx, { ctx = it })
+        Text("Reply settings (sent with every message; Default = the server decides)", style = Mono.copy(color = C.accent, fontSize = 12.sp))
+        SliderField("Max reply length (tokens)", "Hard cap on one reply. Lower = replies end sooner, so they finish faster.", maxT, { maxT = it }, 1f, 2048f, 1f, 0, null)
+        SliderField("Temperature", "Higher = more varied and creative, lower = more predictable.", temp, { temp = it }, 0f, 2f, 0.05f, 2, "0.8")
+        SliderField("Top-p", "Only consider the most likely words that add up to this share.", topP, { topP = it }, 0f, 1f, 0.05f, 2, "0.95")
+        SliderField("Top-k", "Only consider this many most likely words. 0 turns it off.", topK, { topK = it }, 0f, 200f, 1f, 0, "40")
+        SliderField("Min-p", "Drop words much less likely than the best one.", minP, { minP = it }, 0f, 1f, 0.01f, 2, "0.05")
+        SliderField("Repeat penalty", "Above 1 discourages repeating itself.", rep, { rep = it }, 0.5f, 2f, 0.05f, 2, "1.0")
+        Field("System instruction", "Sent first in every chat. It starts with this default (direct, practical answers, no apologies); edit or clear it any time.", sys, { sys = it }, multiline = true)
         if (err.isNotBlank()) Text(err, style = Mono.copy(color = C.bad, fontSize = 12.sp), modifier = Modifier.padding(top = 6.dp))
         Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SmallButton("Save") { val e = ai.saveSettings(temp, topP, topK, minP, rep, maxT, sys, thr, ctx); if (e == null) onClose() else err = e }
-            SmallButton("Defaults") { temp = ""; topP = ""; topK = ""; minP = ""; rep = ""; maxT = "400"; sys = ""; thr = ""; ctx = "" }
+            SmallButton("Defaults") { temp = ""; topP = ""; topK = ""; minP = ""; rep = ""; maxT = "400"; sys = Ai.DEFAULT_SYSTEM; thr = ""; ctx = "" }
             SmallButton("Cancel") { onClose() }
+        }
+    }
+}
+
+@Composable
+fun ModelsPage(ai: AiState, onClose: () -> Unit) {
+    var picked by remember { mutableStateOf<String?>(null) }
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Models in ~/llama.cpp/models", style = Mono.copy(color = C.accent, fontSize = 12.sp))
+        Text("Pick one to get its run command. Copy it and paste it in Termux yourself. This app never runs it or touches a running server; stop the current one in Termux first.", style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+        ai.models?.forEach { f ->
+            Text((if (picked == f) "> " else "  ") + f, style = Mono.copy(color = if (picked == f) C.accent else C.text, fontSize = 13.sp),
+                modifier = Modifier.fillMaxWidth().clickable { picked = f; copied = false }.padding(vertical = 8.dp))
+        }
+        if (ai.modelsNote.isNotBlank()) Text(ai.modelsNote, style = Mono.copy(color = C.dim, fontSize = 11.sp))
+        val cmd = picked?.let { Ai.launchCommand(it) }
+        if (cmd != null) {
+            androidx.compose.foundation.text.selection.SelectionContainer { Text(cmd, style = Mono.copy(color = C.text, fontSize = 11.sp, lineHeight = 15.sp)) }
+            SmallButton(if (copied) "Copied" else "Copy command") { clip.setText(androidx.compose.ui.text.AnnotatedString(cmd)); copied = true }
+        }
+        Text("Only files in that folder ending in .gguf are listed. A file name containing a line break cannot be listed.", style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+            SmallButton(if (ai.scriptBusy) "Looking..." else "Refresh", !ai.scriptBusy) { ai.listModels() }
+            SmallButton("Back") { onClose() }
         }
     }
 }
@@ -177,6 +236,7 @@ fun AiSettings(ai: AiState, onClose: () -> Unit) {
 fun AiScreen(ai: AiState, chat: ChatState? = null) {
     var input by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
+    var showModels by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     LaunchedEffect(Unit) { if (ai.server == null) ai.check() }
     val last = ai.messages.lastOrNull()
@@ -189,21 +249,35 @@ fun AiScreen(ai: AiState, chat: ChatState? = null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(Ai.NAME, style = Mono.copy(color = C.accent, fontSize = 15.sp))
             Text("Runs in: llama-server, started through Termux. On this phone only (${Ai.HOST}:${Ai.PORT}).", style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 15.sp))
-            Text(
-                if (ai.checking) "Checking..." else if (s == null) "Not checked yet." else Ai.describe(s),
-                style = Mono.copy(color = if (ready) C.accent else C.text, fontSize = 12.sp, lineHeight = 16.sp),
-            )
-            if (ai.lastCheck.isNotBlank()) Text(ai.lastCheck, style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 15.sp))
-            if (ai.note.isNotBlank()) Text(ai.note, style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 15.sp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SmallButton("Check", !ai.checking) { ai.check() }
-                SmallButton("Start", s == Ai.Server.Free && !ai.scriptBusy && !ai.checking) { ai.start() }
-                SmallButton("Stop server", !ai.scriptBusy) { ai.stop() }
+            var details by remember { mutableStateOf(false) }
+            val dot = when {
+                ai.checking || s == Ai.Server.Loading -> Color(0xFFE0B341)
+                ready -> C.accent
+                s == null || s == Ai.Server.Free -> C.dim
+                else -> C.bad
+            }
+            Row(Modifier.fillMaxWidth().clickable { details = !details }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(9.dp).background(dot, CircleShape))
+                Text(
+                    "  " + Ai.friendly(s, ai.checking) + if (details) "  (hide details)" else "  (tap for details)",
+                    style = Mono.copy(color = if (ready) C.accent else C.text, fontSize = 12.sp, lineHeight = 16.sp),
+                )
+            }
+            if (details) {
+                if (s != null) Text(Ai.describe(s), style = Mono.copy(color = C.text, fontSize = 11.sp, lineHeight = 15.sp))
+                if (ai.lastCheck.isNotBlank()) Text(ai.lastCheck, style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 15.sp))
+                if (ai.note.isNotBlank()) Text(ai.note, style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 15.sp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallButton(if (ai.checking) "Checking..." else "Check", !ai.checking) { ai.check() }
                 SmallButton("Settings") { showSettings = true }
-                SmallButton("Clear chat", !ai.generating && ai.messages.isNotEmpty()) { ai.clearChat() }
+                SmallButton("Models") { showModels = true; if (ai.models == null) ai.listModels() }
+                SmallButton(if (ai.generating) "Replying..." else "Clear chat", !ai.generating && ai.messages.isNotEmpty()) { ai.clearChat() }
             }
+        }
+        if (showModels) {
+            Box(Modifier.fillMaxWidth().weight(1f)) { ModelsPage(ai) { showModels = false } }
+            return@Column
         }
         if (showSettings) {
             Box(Modifier.fillMaxWidth().weight(1f)) { AiSettings(ai) { showSettings = false } }
@@ -213,7 +287,7 @@ fun AiScreen(ai: AiState, chat: ChatState? = null) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             if (ai.messages.isEmpty()) {
                 Text(
-                    if (ready) "Ask ${Ai.NAME} something." else "Start the server, then ask. Stop only stops a server started from this app.",
+                    if (ready) "Ask ${Ai.NAME} something." else "Start the server in Termux, then press Check.",
                     style = Mono.copy(color = C.dim), modifier = Modifier.padding(16.dp),
                 )
             }
