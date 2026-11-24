@@ -210,6 +210,20 @@ class ScreenshotTest {
         rule.mainClock.advanceTimeBy(1500); shot("ai_settings_bottom")
     }
 
+    @Test fun aiSettingsValuesSet() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val ai = dev.karim.termuxchat.ui.AiState(app)
+        ai.showForTest(dev.karim.termuxchat.core.Ai.Server.Ours("/x/qwen1.5b.gguf"))
+        ai.saveSettings("0.5", "0.9", "20", "0.05", "1.1", "2048", "", "", "")
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(state(), ai, {}, dev.karim.termuxchat.ui.Page.AI) } }
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Settings").performClick()
+        rule.mainClock.advanceTimeBy(300); shot("ai_settings_values")
+        rule.onRoot().performTouchInput { swipeUp() }
+        rule.mainClock.advanceTimeBy(1500); shot("ai_settings_values_mid")
+    }
+
     @Test fun aiModelsPage() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val ai = dev.karim.termuxchat.ui.AiState(app)
