@@ -73,6 +73,7 @@ jobs:
           sub('shell-loader/build.gradle', "def signingConfig = project(':lorie-app').android.signingConfigs.debug",
               "def signingConfig = [storeFile: new File(System.getenv('DEBUG_KEYSTORE_PATH') ?: \"$rootDir/debug.keystore\"), keyPassword: 'android', keyAlias: 'androiddebugkey']")
           sub('shell-loader/build.gradle', 'ext.targetApplicationId = "com.termux.x11"', 'ext.targetApplicationId = "dev.karim.termuxchat"')
+          sub('lorie/build.gradle', 'lifecycle-viewmodel-ktx:2.11.0', 'lifecycle-viewmodel-ktx:2.8.7')
           g = pathlib.Path('gradle.properties'); s = g.read_text()
           if 'android.useAndroidX' not in s:
               g.write_text(s + '\nandroid.useAndroidX=true\n')
