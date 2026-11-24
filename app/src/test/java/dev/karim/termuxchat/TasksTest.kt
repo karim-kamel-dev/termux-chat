@@ -20,7 +20,7 @@ class TasksTest {
         assertTrue(Tasks.stopScript(Tasks.Proc(812, "55", "x"), true).contains("kill -KILL"))
     }
     @Test fun hostileCommandTextCannotRunAnything() {
-        val victim = java.io.File.createTempFile("tc", ".keep"); victim.writeText("x")
+        val victim = java.io.File.createTempFile("tcxx", ".keep"); victim.writeText("x")
         val hostile = "a'; rm -f " + victim.absolutePath + "; echo '"
         val pr = ProcessBuilder("bash", "-c", Tasks.stopScript(Tasks.Proc(999999, "1", hostile), false)).redirectErrorStream(true).start()
         val o = pr.inputStream.bufferedReader().readText(); pr.waitFor()
