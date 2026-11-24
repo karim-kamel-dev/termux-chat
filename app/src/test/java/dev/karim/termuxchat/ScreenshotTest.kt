@@ -173,6 +173,20 @@ class ScreenshotTest {
         rule.mainClock.advanceTimeBy(500); shot("ai_process_expanded")
     }
 
+    @Test fun termuxProcessStrip() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val ai = dev.karim.termuxchat.ui.AiState(app)
+        val st = state()
+        st.items.add(Item.Command("m1", "/data/data/com.termux/files/home/llama.cpp/build/bin/llama-server -m /data/data/com.termux/files/home/llama.cpp/models/qwen1.5b.gguf --host 127.0.0.1 --port 8080 -c 2048", false))
+        st.items.add(Item.Output("m2", "", null, true, startedAt = System.currentTimeMillis() - 79_000,
+            live = "srv  load_model: initializing slots, n_slots = 4\nsrv  main: server is listening on http://127.0.0.1:8080\nslot launch_slot_: id 0 | task 0 | processing task\nslot print_timing: id 0 | task 0 | prompt eval time = 812 ms", liveAge = 2))
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(st, ai, {}, dev.karim.termuxchat.ui.Page.TERMUX) } }
+        rule.mainClock.advanceTimeBy(300); shot("termux_process_collapsed")
+        rule.onNodeWithText("termux  \u00B7  running", substring = true).performClick()
+        rule.mainClock.advanceTimeBy(500); shot("termux_process_expanded")
+    }
+
     @Test fun aiPage() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val ai = dev.karim.termuxchat.ui.AiState(app)
