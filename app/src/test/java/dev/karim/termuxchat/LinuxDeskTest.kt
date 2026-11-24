@@ -19,6 +19,11 @@ class LinuxDeskTest {
         assertEquals("proot-distro login 'ubuntu'", LinuxDesk.loginCommand("ubuntu"))
         assertTrue(LinuxDesk.inUbuntu("ubuntu", "echo 'x'").contains("'echo '\\''x'\\'''"))
     }
+    @Test fun displayConstantsAreExactAndNotAutoRun() {
+        assertEquals("com.termux.x11.MainActivity", LinuxDesk.DISPLAY_ACTIVITY)
+        assertEquals("termux-x11 :0", LinuxDesk.DISPLAY_SERVER_LINE)
+        assertTrue(LinuxDesk.tiles.flatMap { it.cmds }.none { it.command.contains("termux-x11") })
+    }
     @Test fun noBuiltInCommandDeletesOrStopsAnything() {
         val all = LinuxDesk.tiles.flatMap { it.cmds }
         assertTrue(all.isNotEmpty())
