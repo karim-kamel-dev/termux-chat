@@ -169,6 +169,21 @@ fun LinuxScreen(ai: AiState, chat: ChatState) {
                 modifier = Modifier.clickable(enabled = !ai.linuxBusy) { ai.checkLinux() }.padding(8.dp))
         }
         if (ai.linuxNote.isNotBlank()) Text(ai.linuxNote, style = Mono.copy(color = C.dim, fontSize = 12.sp))
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        var dispNote by remember { mutableStateOf("") }
+        if (open == null) Column(Modifier.fillMaxWidth().border(1.dp, C.line, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Desktop display (X11)", style = Mono.copy(color = C.text, fontSize = 14.sp))
+            Text("A real Linux graphical screen inside this app. It needs the display server running in Termux first. Nothing starts until you tap.", style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 14.sp))
+            SmallButton("Open display") {
+                dispNote = try {
+                    ctx.startActivity(android.content.Intent().setClassName(ctx.packageName, LinuxDesk.DISPLAY_ACTIVITY)); "Display opened."
+                } catch (e: Exception) { LinuxDesk.DISPLAY_NOTE }
+            }
+            if (dispNote.isNotBlank()) Text(dispNote, style = Mono.copy(color = C.accent, fontSize = 12.sp))
+            Text("To start the server, paste this in Termux yourself, after the companion package is installed there:", style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+            SelectionContainer { Text(LinuxDesk.DISPLAY_SERVER_LINE, style = Mono.copy(color = C.accent, fontSize = 12.sp)) }
+            Text("Untested on the phone. Graphical programs also need a desktop installed, which this page does not do.", style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+        }
         val cur = open?.let { LinuxDesk.tile(it) }
         if (cur == null) {
             LinuxDesk.tiles.chunked(3).forEach { row ->
