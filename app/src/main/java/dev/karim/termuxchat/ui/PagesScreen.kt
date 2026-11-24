@@ -57,7 +57,10 @@ fun Root(chat: ChatState, ai: AiState, onRequestPermission: () -> Unit, initial:
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when (page) {
-                Page.TERMUX -> ChatScreen(chat, onRequestPermission)
+                Page.TERMUX -> Column(Modifier.fillMaxSize()) {
+                    ProcessStrip(chat)
+                    Box(Modifier.fillMaxWidth().weight(1f)) { ChatScreen(chat, onRequestPermission) }
+                }
                 Page.AI -> AiScreen(ai, chat)
                 Page.LINUX -> LinuxScreen()
             }
