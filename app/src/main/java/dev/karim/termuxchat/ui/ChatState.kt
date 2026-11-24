@@ -11,6 +11,7 @@ import dev.karim.termuxchat.core.ButtonJson
 import dev.karim.termuxchat.core.RunRequest
 import dev.karim.termuxchat.core.Session
 import dev.karim.termuxchat.core.Shell
+import dev.karim.termuxchat.core.Tasks
 import dev.karim.termuxchat.core.UserButton
 import dev.karim.termuxchat.termux.Dispatch
 import dev.karim.termuxchat.termux.Reason
@@ -61,6 +62,35 @@ class ChatState(app: Application) : AndroidViewModel(app) {
     /** poll executionId -> true while a poll is waiting for its answer */
     private val polling = HashSet<String>()
 
+    var tasks by mutableStateOf<List<Tasks.Proc>?>(null)
+    var tasksNote by mutableStateOf("")
+    var tasksBusy by mutableStateOf(false)
+        private set
+    /** Processes already asked to stop once; a second, stronger stop is offered only for these. */
+    val stopAsked = mutableStateListOf<Long>()
+    private val taskListIds = HashSet<String>()
+    private val taskStopIds = HashSet<String>()
+
+    /** Read-only: what is running in Termux right now. */
+    fun listTasks() {
+        if (tasksBusy) return
+        tasksNote = "Looking..."
+        when (val d = TermuxRunner.run(getApplication(), Tasks.listScript(), false, Session.HOME, logged = false)) {
+            is Dispatch.Sent -> { taskListIds.add(d.executionId); tasksBusy = true }
+            is Dispatch.Failed -> tasksNote = d.detail
+        }
+    }
+
+    /** One tap by the user on one listed process. The script re-checks that it is still the same command. */
+    fun stopTask(p: Tasks.Proc, force: Boolean) {
+        if (tasksBusy) return
+        tasksNote = "Asking process ${p.pid} to stop..."
+        when (val d = TermuxRunner.run(getApplication(), Tasks.stopScript(p, force), false, Session.HOME, logged = false)) {
+            is Dispatch.Sent -> { taskStopIds.add(d.executionId); tasksBusy = true; if (!stopAsked.contains(p.pid)) stopAsked.add(p.pid) }
+            is Dispatch.Failed -> tasksNote = d.detail
+        }
+    }
+
     /** Ask Termux for the live tail of a running command's log. Read-only; at most one poll in flight per command. */
     fun poll(outId: String) {
         val execId = pending.entries.firstOrNull { it.value == outId }?.key ?: return
@@ -79,6 +109,19 @@ class ChatState(app: Application) : AndroidViewModel(app) {
         pending.values.retainAll(items.map { it.id }.toSet())
         viewModelScope.launch {
             TermuxResults.flow.collect { r ->
+                if (taskListIds.remove(r.executionId)) {
+                    val l = Tasks.parse(Session.split(r.stdout).first)
+                    tasks = l; tasksBusy = false
+                    stopAsked.removeAll { pid -> l.none { it.pid == pid } }
+                    tasksNote = r.error ?: if (l.isEmpty()) "Nothing is running in Termux that this app can see." else ""
+                    return@collect
+                }
+                if (taskStopIds.remove(r.executionId)) {
+                    tasksNote = (Session.split(r.stdout).first + (r.error?.let { "\n$it" } ?: "")).trim().ifEmpty { "Termux finished with exit code ${r.exitCode}." }
+                    tasksBusy = false
+                    viewModelScope.launch { delay(1500); listTasks() }
+                    return@collect
+                }
                 // The receiver may already have stored this result while the app was away.
                 val st = Transcript.State(items, pending, null)
                 polling.remove(r.executionId)
@@ -147,7 +190,7 @@ class ChatState(app: Application) : AndroidViewModel(app) {
     }
 
     fun clear() {
-        val keep = Transcript.clearKeepingRunning(items.toList())
+        val keep = Transcript.clearKeepingRecentRunning(items.toList(), System.currentTimeMillis())
         items.clear()
         items.addAll(keep)
         persist()
