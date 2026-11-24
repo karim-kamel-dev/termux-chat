@@ -201,5 +201,21 @@ class ScreenshotTest {
         rule.mainClock.advanceTimeBy(300)
         rule.onNodeWithText("Settings").performClick()
         rule.mainClock.advanceTimeBy(300); shot("ai_settings")
+        rule.onNodeWithText("Cancel").performScrollTo()
+        rule.mainClock.advanceTimeBy(300); shot("ai_settings_bottom")
+    }
+
+    @Test fun aiModelsPage() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val ai = dev.karim.termuxchat.ui.AiState(app)
+        ai.showForTest(dev.karim.termuxchat.core.Ai.Server.Ours("/x/qwen1.5b.gguf"))
+        ai.models = listOf("my model.gguf", "qwen1.5b.gguf")
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(state(), ai, {}, dev.karim.termuxchat.ui.Page.AI) } }
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Models").performClick()
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("my model.gguf", substring = true).performClick()
+        rule.mainClock.advanceTimeBy(300); shot("ai_models")
     }
 }
