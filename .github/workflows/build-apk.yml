@@ -1,6 +1,8 @@
 name: Build APK
 
 on:
+  push:
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -68,6 +70,14 @@ jobs:
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Upload UI screenshots (render evidence)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots
+          path: app/build/screenshots
+          if-no-files-found: ignore
 
       - name: Assemble debug APK
         run: ./gradlew assembleDebug --stacktrace
