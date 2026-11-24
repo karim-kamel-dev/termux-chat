@@ -28,18 +28,20 @@ class TasksTest {
     }
     private fun startOf(pid: Long): String = java.io.File("/proc/$pid/stat").readText().substringAfterLast(") ").split(" ")[19]
     @Test fun sameCommandWithDifferentStartTimeIsRefused() {
-        val sleeper = ProcessBuilder("sleep", "735").start()
+        val sleeper = ProcessBuilder("bash", "-c", "echo \$\$; exec sleep 735").redirectErrorStream(true).start()
+        val spid = sleeper.inputStream.bufferedReader().readLine().trim().toLong()
         try {
-            val pid = sleeper.pid()
+            val pid = spid
             val pr = ProcessBuilder("bash", "-c", Tasks.stopScript(Tasks.Proc(pid, "1", "sleep 735 "), false)).redirectErrorStream(true).start()
             val o = pr.inputStream.bufferedReader().readText(); pr.waitFor()
             assertTrue(o, o.contains("Nothing was stopped")); assertTrue(sleeper.isAlive)
         } finally { sleeper.destroyForcibly() }
     }
     @Test fun realBashStopsOnlyMatchingProcess() {
-        val sleeper = ProcessBuilder("sleep", "731").start()
+        val sleeper = ProcessBuilder("bash", "-c", "echo \$\$; exec sleep 731").redirectErrorStream(true).start()
+        val spid = sleeper.inputStream.bufferedReader().readLine().trim().toLong()
         try {
-            val pid = sleeper.pid()
+            val pid = spid
             val wrong = ProcessBuilder("bash", "-c", Tasks.stopScript(Tasks.Proc(pid, startOf(pid), "sleep 999 "), false)).redirectErrorStream(true).start()
             val o1 = wrong.inputStream.bufferedReader().readText(); wrong.waitFor()
             assertTrue(o1, o1.contains("Nothing was stopped")); assertTrue(sleeper.isAlive)
@@ -49,12 +51,13 @@ class TasksTest {
         } finally { sleeper.destroyForcibly() }
     }
     @Test fun realBashListsAndHidesItself() {
-        val sleeper = ProcessBuilder("sleep", "733").start()
+        val sleeper = ProcessBuilder("bash", "-c", "echo \$\$; exec sleep 733").redirectErrorStream(true).start()
+        val spid = sleeper.inputStream.bufferedReader().readLine().trim().toLong()
         try {
             val pr = ProcessBuilder("bash", "-c", Tasks.listScript()).redirectErrorStream(true).start()
             val out = pr.inputStream.bufferedReader().readText(); pr.waitFor()
             val l = Tasks.parse(out)
-            assertTrue(out, l.any { it.pid == sleeper.pid() }); assertTrue(l.none { it.raw.contains("TC_TASKS_LIST") })
+            assertTrue(out, l.any { it.pid == spid }); assertTrue(l.none { it.raw.contains("TC_TASKS_LIST") })
         } finally { sleeper.destroyForcibly() }
     }
     @Test fun labelsAreHonest() {
