@@ -143,7 +143,29 @@ object Transcript {
         val s = (now - startedAt) / 1000
         if (startedAt <= 0 || s < 20) return null
         val t = if (s < 90) "${s}s" else "${s / 60} min"
-        return "Still running ($t). Tap the arrow for live details."
+        return "No result yet ($t). The app is only waiting for Termux to report back; it may still be running or may have ended. Tap the arrow for its log, or open Tasks to see what really runs."
+    }
+
+    /** What the strip says. "running" only for a fresh command; later it says what is actually known. */
+    fun stateLabel(running: Boolean, exitCode: Int?, startedAt: Long, now: Long, liveAge: Long?): String {
+        if (!running) return "finished" + (exitCode?.let { " (exit $it)" } ?: "")
+        val s = (now - startedAt) / 1000
+        if (startedAt > 0 && s < 90) return "sent, waiting for result"
+        val t = if (startedAt <= 0) "age unknown" else "${s / 60} min"
+        val log = liveAge?.let { " \u00B7 log changed " + (if (it < 90) "${it}s" else "${it / 60} min") + " ago" } ?: ""
+        return "no result yet ($t)$log"
+    }
+
+    /** Clear: keeps a command sent in the last 10 minutes that has no result yet. Older ones are only dropped from this screen; nothing is stopped. */
+    fun clearKeepingRecentRunning(items: List<Item>, now: Long, maxAgeMs: Long = 600_000): List<Item> {
+        val keep = HashSet<String>()
+        items.forEachIndexed { i, it ->
+            if (it is Item.Output && it.running && it.startedAt > 0 && now - it.startedAt < maxAgeMs) {
+                keep.add(it.id)
+                if (i > 0 && items[i - 1] is Item.Command) keep.add(items[i - 1].id)
+            }
+        }
+        return items.filter { it.id in keep }
     }
 }
 
