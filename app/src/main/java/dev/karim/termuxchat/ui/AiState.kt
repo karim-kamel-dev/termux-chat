@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.karim.termuxchat.core.Ai
+import dev.karim.termuxchat.core.Linux
 import dev.karim.termuxchat.core.AiClient
 import dev.karim.termuxchat.core.Session
 import dev.karim.termuxchat.termux.Dispatch
