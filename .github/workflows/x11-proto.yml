@@ -17,6 +17,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -79,9 +83,11 @@ jobs:
               "def signingConfig = [storeFile: new File(System.getenv('DEBUG_KEYSTORE_PATH') ?: \"$rootDir/debug.keystore\"), keyPassword: 'android', keyAlias: 'androiddebugkey']")
           sub('shell-loader/build.gradle', 'ext.targetApplicationId = "com.termux.x11"', 'ext.targetApplicationId = "dev.karim.termuxchat"')
           sub('lorie/build.gradle', 'lifecycle-viewmodel-ktx:2.11.0', 'lifecycle-viewmodel-ktx:2.8.7')
-          sub('app/build.gradle.kts', 'versionName = "0.1.0"', 'versionName = "0.1.0"\n    ndk { abiFilters += listOf("arm64-v8a") }')
+          sub('app/build.gradle.kts', 'versionName = "0.1.0"', 'versionName = "0.1.0"\n    ndk { abiFilters += listOf("${{ matrix.abi }}") }')
           sub('app/src/main/AndroidManifest.xml', '<manifest xmlns:android="http://schemas.android.com/apk/res/android">', '<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">')
           sub('app/src/main/AndroidManifest.xml', '</application>', '    <activity android:name="com.termux.x11.MainActivity" tools:node="merge">\n            <intent-filter tools:node="removeAll" />\n        </activity>\n    </application>')
+          sub('shell-loader/companion-package.gradle', "def pkgName = 'termux-x11-nightly'", "def pkgName = 'termuxchat-x11'")
+          sub('shell-loader/companion-package.gradle', "Depends: $pkgDepends\nDescription: $pkgDescription", "Depends: $pkgDepends\nConflicts: termux-x11-nightly, termux-x11\nReplaces: termux-x11-nightly, termux-x11\nDescription: $pkgDescription")
           g = pathlib.Path('gradle.properties'); s = g.read_text()
           if 'android.useAndroidX' not in s:
               g.write_text(s + '\nandroid.useAndroidX=true\n')
@@ -91,20 +97,94 @@ jobs:
       - name: Build app with embedded X server and companion package
         run: ./gradlew :app:assembleDebug :shell-loader:buildCompanionPackage --stacktrace
 
-      - name: Evidence (size, native libs, signer)
+      - name: Evidence (size, native libs, signer, manifest, assets)
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           ls -l "$APK" | tee -a "$GITHUB_STEP_SUMMARY"
-          unzip -l "$APK" | grep -E '\.so$' | tee -a "$GITHUB_STEP_SUMMARY"
+          unzip -l "$APK" | grep -E '\.so$|assets/' | tee -a "$GITHUB_STEP_SUMMARY"
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs "$APK" | grep -E "certificate SHA-256 digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          "$AAPT2" dump badging "$APK" | grep -E "^package:|launchable-activity" | tee -a "$GITHUB_STEP_SUMMARY"
           ls -l shell-loader/build/outputs/companion/ | tee -a "$GITHUB_STEP_SUMMARY"
+          dpkg-deb -I shell-loader/build/outputs/companion/*.deb | tee -a "$GITHUB_STEP_SUMMARY"
+          dpkg-deb -c shell-loader/build/outputs/companion/*.deb | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare xkb data for the emulator test
+        if: matrix.abi == 'x86_64'
+        continue-on-error: true
+        run: |
+          curl -fsS https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages -o /tmp/Packages
+          F=$(python3 - <<'PY'
+          import re
+          for p in open('/tmp/Packages', errors='ignore').read().split('\n\n'):
+              if re.search(r'^Package: xkeyboard-config$', p, re.M):
+                  print(re.search(r'^Filename: (.+)$', p, re.M).group(1))
+          PY
+          )
+          echo "xkb deb: $F"
+          curl -fsS "https://packages.termux.dev/apt/termux-main/$F" -o /tmp/xkb.deb
+          mkdir -p xkbroot && dpkg-deb -x /tmp/xkb.deb xkbroot
+          find xkbroot -maxdepth 7 -type d -name xkb
+
+      - name: Write emulator test script
+        if: matrix.abi == 'x86_64'
+        run: |
+          cat > emu.sh <<'SH'
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          XKB=$(find xkbroot -type d -path '*share/X11/xkb' | head -1)
+          echo "XKB=$XKB"
+          adb install -r "$APK"
+          adb shell pm path dev.karim.termuxchat
+          adb shell dumpsys package dev.karim.termuxchat | grep -iE "com.termux.x11.MainActivity|LorieApp" | head -10
+          adb push shell-loader/build/outputs/apk/release/shell-loader.apk /data/local/tmp/loader.apk
+          adb push "$XKB" /data/local/tmp/xkb
+          adb shell "TMPDIR=/data/local/tmp XKB_CONFIG_ROOT=/data/local/tmp/xkb CLASSPATH=/data/local/tmp/loader.apk nohup app_process -Xnoimage-dex2oat / --nice-name=termux-x11 com.termux.x11.Loader :0 > /data/local/tmp/x11.log 2>&1 &"
+          sleep 20
+          adb shell ps -A | grep -i termux-x11
+          adb shell ls -la /data/local/tmp /data/local/tmp/.X11-unix
+          adb shell am start -n dev.karim.termuxchat/com.termux.x11.MainActivity
+          sleep 12
+          adb exec-out screencap -p > emu-shot.png
+          adb logcat -d > emu-logcat.txt
+          adb shell cat /data/local/tmp/x11.log > emu-server.log
+          grep -iE "lorie|x11|CmdEntryPoint|Loader|Signature|FATAL" emu-logcat.txt | tail -60
+          tail -40 emu-server.log
+          SH
+
+      - name: Enable KVM
+        if: matrix.abi == 'x86_64'
+        continue-on-error: true
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Emulator test of the server launch path (shell uid, not Termux uid)
+        if: matrix.abi == 'x86_64'
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          script: bash emu.sh
+
+      - name: Upload emulator evidence
+        if: always() && matrix.abi == 'x86_64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: x11-emulator-evidence
+          path: |
+            emu-shot.png
+            emu-logcat.txt
+            emu-server.log
+          if-no-files-found: ignore
 
       - name: Upload APK
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: x11-embed-debug-apk
+          name: x11-embed-debug-apk-${{ matrix.abi }}
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: ignore
 
@@ -112,6 +192,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: x11-embed-companion-package
+          name: x11-embed-companion-package-${{ matrix.abi }}
           path: shell-loader/build/outputs/companion/
           if-no-files-found: ignore
