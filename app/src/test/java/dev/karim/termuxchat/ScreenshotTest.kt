@@ -16,6 +16,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.foundation.layout.*
@@ -202,8 +204,10 @@ class ScreenshotTest {
         rule.mainClock.advanceTimeBy(300)
         rule.onNodeWithText("Settings").performClick()
         rule.mainClock.advanceTimeBy(300); shot("ai_settings")
-        rule.onNodeWithText("Cancel").performScrollTo()
-        rule.mainClock.advanceTimeBy(300); shot("ai_settings_bottom")
+        rule.onRoot().performTouchInput { swipeUp() }
+        rule.mainClock.advanceTimeBy(1500); shot("ai_settings_mid")
+        rule.onRoot().performTouchInput { swipeUp() }
+        rule.mainClock.advanceTimeBy(1500); shot("ai_settings_bottom")
     }
 
     @Test fun aiModelsPage() {
