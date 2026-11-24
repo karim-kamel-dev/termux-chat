@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.karim.termuxchat.core.Ai
+import dev.karim.termuxchat.core.Linux
 
 enum class Page(val label: String) { TERMUX("Termux"), AI("AI"), LINUX("Linux") }
 
@@ -62,7 +63,7 @@ fun Root(chat: ChatState, ai: AiState, onRequestPermission: () -> Unit, initial:
                     Box(Modifier.fillMaxWidth().weight(1f)) { ChatScreen(chat, onRequestPermission) }
                 }
                 Page.AI -> AiScreen(ai, chat)
-                Page.LINUX -> LinuxScreen()
+                Page.LINUX -> LinuxScreen(ai)
             }
         }
     }
@@ -106,13 +107,22 @@ private fun ProcessStrip(chat: ChatState) {
 }
 
 @Composable
-fun LinuxScreen() {
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Linux", style = Mono.copy(color = C.accent, fontSize = 15.sp))
-        Text("Not set up yet.", style = Mono.copy(color = C.text))
+fun LinuxScreen(ai: AiState) {
+    val info = ai.linuxInfo
+    Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Linux  \u00B7  Ubuntu", style = Mono.copy(color = C.accent, fontSize = 15.sp))
         Text(
-            "No Linux is installed, and nothing is downloaded from here.\nWhen you install a light one in Termux, this page will be connected to it. Until then there is nothing to run.",
-            style = Mono.copy(color = C.dim),
+            if (info == null) "Not checked yet." else "Last check:",
+            style = Mono.copy(color = C.text),
+        )
+        if (info != null) Linux.summary(info).forEach { Text(it, style = Mono.copy(color = C.text, fontSize = 13.sp)) }
+        if (ai.linuxNote.isNotBlank()) Text(ai.linuxNote, style = Mono.copy(color = C.dim, fontSize = 12.sp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallButton(if (ai.linuxBusy) "Checking..." else "Check", !ai.linuxBusy) { ai.checkLinux() }
+        }
+        Text(
+            "Check only reads: your Android version, free space, and whether proot-distro and Ubuntu are already in Termux. Nothing is installed or downloaded from this page.",
+            style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 14.sp),
         )
     }
 }
