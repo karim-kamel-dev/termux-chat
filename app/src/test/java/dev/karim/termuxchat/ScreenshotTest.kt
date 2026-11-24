@@ -183,7 +183,7 @@ class ScreenshotTest {
         rule.mainClock.autoAdvance = false
         rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(st, ai, {}, dev.karim.termuxchat.ui.Page.TERMUX) } }
         rule.mainClock.advanceTimeBy(300); shot("termux_process_collapsed")
-        rule.onNodeWithText("termux  \u00B7  running", substring = true).performClick()
+        rule.onNodeWithText("termux  \u00B7  sent, waiting", substring = true).performClick()
         rule.mainClock.advanceTimeBy(500); shot("termux_process_expanded")
     }
 
