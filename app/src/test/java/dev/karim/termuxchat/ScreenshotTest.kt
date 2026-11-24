@@ -131,7 +131,7 @@ class ScreenshotTest {
         s.items.add(Item.Output("o1", "chat-app\njarvis\nserver.js", 0, false, startedAt = 1000, finishedAt = 1400))
         s.items.add(Item.Command("c2", "pkg update -y && pkg upgrade -y", false))
         s.items.add(Item.Output("o2", "", null, true, startedAt = System.currentTimeMillis() - 200_000,
-            note = "Still running (3 min). Tap the arrow for live details.",
+            note = "No result yet (3 min). The app is only waiting for Termux to report back; it may still be running or may have ended. Tap the arrow for its log, or open Tasks to see what really runs.",
             live = "Get:1 https://packages.termux.dev stable InRelease\nFetched 4,812 kB in 6s\nUnpacking libandroid-support (29-1) ...", liveAge = 4))
         s.items.add(Item.Command("c3", "sleep 900", false))
         s.items.add(Item.Output("o3", "", null, true, startedAt = System.currentTimeMillis() - 400_000, liveAge = 400))
@@ -183,8 +183,26 @@ class ScreenshotTest {
         rule.mainClock.autoAdvance = false
         rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(st, ai, {}, dev.karim.termuxchat.ui.Page.TERMUX) } }
         rule.mainClock.advanceTimeBy(300); shot("termux_process_collapsed")
-        rule.onNodeWithText("termux  \u00B7  running", substring = true).performClick()
+        rule.onNodeWithText("termux  \u00B7  sent, waiting", substring = true).performClick()
         rule.mainClock.advanceTimeBy(500); shot("termux_process_expanded")
+    }
+
+    @Test fun termuxTasksPanel() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val ai = dev.karim.termuxchat.ui.AiState(app)
+        val st = state()
+        st.items.add(Item.Command("m1", "run model", false))
+        st.items.add(Item.Output("m2", "", null, true, startedAt = System.currentTimeMillis() - 680 * 60_000L, liveAge = 3, live = "slot print_timing: id 0"))
+        st.tasks = listOf(
+            dev.karim.termuxchat.core.Tasks.Proc(9120, "100", "/data/data/com.termux/files/home/llama.cpp/build/bin/llama-server -m /data/data/com.termux/files/home/llama.cpp/models/qwen1.5b.gguf --host 127.0.0.1 --port 8080 -c 2048 "),
+            dev.karim.termuxchat.core.Tasks.Proc(9301, "200", "sleep 900 "))
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(st, ai, {}, dev.karim.termuxchat.ui.Page.TERMUX) } }
+        rule.mainClock.advanceTimeBy(300); shot("termux_strip_stale_label")
+        rule.onNodeWithText("Tasks").performClick()
+        rule.mainClock.advanceTimeBy(300); shot("termux_tasks")
+        rule.onAllNodesWithText("Stop...")[0].performClick()
+        rule.mainClock.advanceTimeBy(300); shot("termux_tasks_confirm")
     }
 
     @Test fun aiPage() {
