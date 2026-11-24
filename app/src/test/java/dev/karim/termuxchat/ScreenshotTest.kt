@@ -16,6 +16,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -201,5 +204,37 @@ class ScreenshotTest {
         rule.mainClock.advanceTimeBy(300)
         rule.onNodeWithText("Settings").performClick()
         rule.mainClock.advanceTimeBy(300); shot("ai_settings")
+        rule.onRoot().performTouchInput { swipeUp() }
+        rule.mainClock.advanceTimeBy(1500); shot("ai_settings_mid")
+        rule.onRoot().performTouchInput { swipeUp() }
+        rule.mainClock.advanceTimeBy(1500); shot("ai_settings_bottom")
+    }
+
+    @Test fun aiSettingsValuesSet() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val ai = dev.karim.termuxchat.ui.AiState(app)
+        ai.showForTest(dev.karim.termuxchat.core.Ai.Server.Ours("/x/qwen1.5b.gguf"))
+        ai.saveSettings("0.5", "0.9", "20", "0.05", "1.1", "2048", "", "", "")
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(state(), ai, {}, dev.karim.termuxchat.ui.Page.AI) } }
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Settings").performClick()
+        rule.mainClock.advanceTimeBy(300); shot("ai_settings_values")
+        rule.onRoot().performTouchInput { swipeUp() }
+        rule.mainClock.advanceTimeBy(1500); shot("ai_settings_values_mid")
+    }
+
+    @Test fun aiModelsPage() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val ai = dev.karim.termuxchat.ui.AiState(app)
+        ai.showForTest(dev.karim.termuxchat.core.Ai.Server.Ours("/x/qwen1.5b.gguf"))
+        ai.models = listOf("my model.gguf", "qwen1.5b.gguf")
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(state(), ai, {}, dev.karim.termuxchat.ui.Page.AI) } }
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Models").performClick()
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("my model.gguf", substring = true).performClick()
+        rule.mainClock.advanceTimeBy(300); shot("ai_models")
     }
 }
