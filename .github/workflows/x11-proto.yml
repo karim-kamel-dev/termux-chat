@@ -1,0 +1,108 @@
+name: X11 embed prototype
+
+on:
+  push:
+    branches:
+      - x11-embed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Prepare debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+          else
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret not set, using a throwaway keystore."
+            keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      # Upstream Termux:X11 (GPL v3), pinned to one commit. Copied in at build time only, never committed here.
+      - name: Fetch upstream Termux:X11 at a pinned commit
+        run: |
+          git clone https://github.com/termux/termux-x11 /tmp/x11up
+          cd /tmp/x11up
+          git checkout -q 24ce2076fe68eff1599da286c5c162f7693c0501
+          git submodule update --init --recursive --jobs 8 --depth 1
+          cp -r lorie shell-loader "$GITHUB_WORKSPACE"/
+          cp LICENSE "$GITHUB_WORKSPACE/x11-LICENSE-GPLv3.txt"
+          du -sh "$GITHUB_WORKSPACE/lorie" "$GITHUB_WORKSPACE/shell-loader"
+
+      - name: Wire lorie into this app (build-time patch)
+        run: |
+          python3 - <<'PY'
+          import re, pathlib
+          def sub(path, old, new, regex=False):
+              p = pathlib.Path(path); s = p.read_text()
+              if regex:
+                  out, n = re.subn(old, new, s, flags=re.M)
+              else:
+                  out, n = s.replace(old, new), s.count(old)
+              assert n >= 1, (path, old)
+              p.write_text(out)
+          sub('settings.gradle.kts', 'include(":app")', 'include(":app")\ninclude(":lorie")\ninclude(":shell-loader")\ninclude(":shell-loader:stub")')
+          sub('app/build.gradle.kts', r'^dependencies \{', 'dependencies {\n  implementation(project(":lorie"))', regex=True)
+          sub('shell-loader/build.gradle', "def signingConfig = project(':lorie-app').android.signingConfigs.debug",
+              "def signingConfig = [storeFile: new File(System.getenv('DEBUG_KEYSTORE_PATH') ?: \"$rootDir/debug.keystore\"), keyPassword: 'android', keyAlias: 'androiddebugkey']")
+          sub('shell-loader/build.gradle', 'ext.targetApplicationId = "com.termux.x11"', 'ext.targetApplicationId = "dev.karim.termuxchat"')
+          g = pathlib.Path('gradle.properties'); s = g.read_text()
+          if 'android.useAndroidX' not in s:
+              g.write_text(s + '\nandroid.useAndroidX=true\n')
+          PY
+          git status --short | head
+
+      - name: Build app with embedded X server and companion package
+        run: ./gradlew :app:assembleDebug :shell-loader:buildCompanionPackage --stacktrace
+
+      - name: Evidence (size, native libs, signer)
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          ls -l "$APK" | tee -a "$GITHUB_STEP_SUMMARY"
+          unzip -l "$APK" | grep -E '\.so$' | tee -a "$GITHUB_STEP_SUMMARY"
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK" | grep -E "certificate SHA-256 digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          ls -l shell-loader/build/outputs/companion/ | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: x11-embed-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: ignore
+
+      - name: Upload Termux companion package
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: x11-embed-companion-package
+          path: shell-loader/build/outputs/companion/
+          if-no-files-found: ignore
