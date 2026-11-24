@@ -1,0 +1,12 @@
+Third-party notices
+
+Termux:X11 (display server and display screen)
+Source: https://github.com/termux/termux-x11
+Licence: GNU General Public License v3.0 (full text: Termux-X11-LICENSE-GPLv3.txt in this app's assets).
+Used from upstream commit 24ce2076fe68eff1599da286c5c162f7693c0501, unmodified apart from build-time
+settings (target package name and signature check, lifecycle library version, ABI selection).
+Its sources are fetched from the URL above at build time. It also builds the X.Org server and libraries
+(xorg/xserver and related projects), which carry their own licences in their source trees.
+
+This build is for private personal use. If a build containing this code is ever given to anyone else,
+the GPL v3 terms apply to what is given: keep these notices and provide the corresponding source.
