@@ -218,6 +218,16 @@ class ScreenshotTest {
         rule.mainClock.advanceTimeBy(300); shot("linux_desktop_confirm")
     }
 
+    @Test fun linuxDisplayCard() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val ai = dev.karim.termuxchat.ui.AiState(app)
+        rule.mainClock.autoAdvance = false
+        rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(state(), ai, {}, dev.karim.termuxchat.ui.Page.LINUX) } }
+        rule.mainClock.advanceTimeBy(300); shot("linux_display_card")
+        rule.onNodeWithText("Open display").performClick()
+        rule.mainClock.advanceTimeBy(300); shot("linux_display_missing")
+    }
+
     @Test fun aiPage() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val ai = dev.karim.termuxchat.ui.AiState(app)
