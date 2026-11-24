@@ -88,12 +88,34 @@ class AiState(app: Application, private val chatFn: (List<Ai.Msg>, Ai.Settings, 
             is Dispatch.Failed -> modelsNote = d.detail
         }
     }
+    var linuxInfo by mutableStateOf<Map<String, String>?>(null)
+    var linuxNote by mutableStateOf("")
+    var linuxBusy by mutableStateOf(false)
+        private set
+    private val linuxIds = HashSet<String>()
+    /** Read-only readiness check for Ubuntu. Installs, downloads and changes nothing. */
+    fun checkLinux() {
+        if (linuxBusy) return
+        linuxNote = "Checking..."
+        when (val d = TermuxRunner.run(getApplication(), Linux.checkScript(), false, Session.HOME, logged = false)) {
+            is Dispatch.Sent -> { linuxIds.add(d.executionId); linuxBusy = true }
+            is Dispatch.Failed -> linuxNote = d.detail
+        }
+    }
+    fun showLinuxForTest(m: Map<String, String>) { linuxInfo = m; linuxNote = "" }
     private var chatJob: Job? = null
     @Volatile private var conn: HttpURLConnection? = null
 
     init {
         viewModelScope.launch {
             TermuxResults.flow.collect { r ->
+                if (linuxIds.remove(r.executionId)) {
+                    val (out, _) = Session.split(r.stdout)
+                    val m = Linux.parse(out)
+                    linuxInfo = m; linuxBusy = false
+                    linuxNote = r.error ?: if (m.isEmpty()) "The check printed nothing." + (if (r.stderr.isNotBlank()) " " + r.stderr.take(200) else "") else ""
+                    return@collect
+                }
                 if (listIds.remove(r.executionId)) {
                     val (out, _) = Session.split(r.stdout)
                     val l = Ai.parseModelList(out)
