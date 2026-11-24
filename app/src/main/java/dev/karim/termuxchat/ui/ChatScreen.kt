@@ -242,7 +242,7 @@ private fun ItemView(item: Item, onPoll: (String) -> Unit = {}) {
             }
             Row(verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f)) {
-                    if (item.running && item.text.isEmpty()) Text("running...", style = Mono.copy(color = C.dim))
+                    if (item.running && item.text.isEmpty()) Text("waiting for result...", style = Mono.copy(color = C.dim))
                     if (item.text.isNotEmpty()) {
                         val fold = !item.running && !open && Fold.needs(item.text)
                         if (fold) {
