@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.karim.termuxchat.core.Ai
+import dev.karim.termuxchat.core.Linux
 
 enum class Page(val label: String) { TERMUX("Termux"), AI("AI"), LINUX("Linux") }
 
