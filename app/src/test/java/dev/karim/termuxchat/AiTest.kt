@@ -53,7 +53,7 @@ class AiTest {
 
     @Test fun settingsDefaultsMatchOldRequestAndCustomOnesAreSent() {
         val o = org.json.JSONObject(Ai.requestJson(listOf(Ai.Msg(true, "hi"))))
-        assertEquals(400, o.getInt("max_tokens")); assertFalse(o.has("temperature")); assertFalse(o.has("top_k")); assertEquals(1, o.getJSONArray("messages").length())
+        assertEquals(400, o.getInt("max_tokens")); assertFalse(o.has("temperature")); assertFalse(o.has("top_k")); assertEquals(2, o.getJSONArray("messages").length()); assertEquals("system", o.getJSONArray("messages").getJSONObject(0).getString("role")); assertEquals(Ai.DEFAULT_SYSTEM, o.getJSONArray("messages").getJSONObject(0).getString("content"))
         val (st, err) = Ai.parseSettings("0.5", "0.9", "20", "0.05", "1.1", "128", "Answer in Arabic.", "4", "1024")
         assertNull(err)
         val o2 = org.json.JSONObject(Ai.requestJson(listOf(Ai.Msg(true, "hi")), st!!))
@@ -92,7 +92,7 @@ class AiTest {
         val j = Ai.requestJson(listOf(Ai.Msg(true, "hi \"there\"")))
         val o = org.json.JSONObject(j)
         assertTrue(o.getBoolean("stream"))
-        assertEquals("user", o.getJSONArray("messages").getJSONObject(0).getString("role"))
+        assertEquals("user", o.getJSONArray("messages").getJSONObject(o.getJSONArray("messages").length() - 1).getString("role"))
         assertEquals("http://127.0.0.1:8080", Ai.BASE)
     }
 
@@ -171,5 +171,40 @@ class AiTest {
         val home = Files.createTempDirectory("aih2").toFile()
         val (c, o) = sh(home, Ai.startScript())
         assertEquals(3, c); assertTrue(o, o.contains("not found"))
+    }
+
+    @Test fun modelListKeepsSpacesAndLaunchCommandQuotesThem() {
+        val l = Ai.parseModelList("qwen1.5b.gguf\nmy model.gguf\nit's here.gguf\nsmall-0.5b.Q4_K_M.gguf\nnotes.txt\nqwen1.5b.gguf\n.hidden.gguf\n")
+        assertEquals(listOf("it's here.gguf", "my model.gguf", "qwen1.5b.gguf", "small-0.5b.Q4_K_M.gguf"), l)
+        assertEquals("\$HOME/llama.cpp/build/bin/llama-server -m \"\$HOME\"/llama.cpp/models/'qwen1.5b.gguf' --host 127.0.0.1 --port 8080 -c 2048", Ai.launchCommand("qwen1.5b.gguf"))
+        assertTrue(Ai.launchCommand("my model.gguf")!!.contains("'my model.gguf'"))
+        assertTrue(Ai.launchCommand("it's here.gguf")!!.contains("'it'\\''s here.gguf'"))
+        assertNull(Ai.launchCommand("../x.gguf")); assertNull(Ai.launchCommand("x.txt")); assertNull(Ai.launchCommand("a\nb.gguf"))
+        assertFalse(Ai.listModelsScript().contains("kill")); assertFalse(Ai.listModelsScript().contains("rm "))
+    }
+
+    @Test fun listingAndLaunchCommandWorkInARealShellWithSpaces() {
+        val dir = java.nio.file.Files.createTempDirectory("tc").toFile()
+        val m = java.io.File(dir, "llama.cpp/models").apply { mkdirs() }
+        java.io.File(m, "my model.gguf").writeText("x"); java.io.File(m, "it's here.gguf").writeText("x"); java.io.File(m, "plain.gguf").writeText("x"); java.io.File(m, "n.txt").writeText("x")
+        fun sh(script: String): String { val p = ProcessBuilder("bash", "-c", script).also { it.environment()["HOME"] = dir.path }.redirectErrorStream(true).start(); val o = p.inputStream.bufferedReader().readText(); p.waitFor(); return o }
+        assertEquals(listOf("it's here.gguf", "my model.gguf", "plain.gguf"), Ai.parseModelList(sh(Ai.listModelsScript())))
+        // the quoted model argument reaches a program as exactly one argument that names the real file
+        for (f in listOf("my model.gguf", "it's here.gguf")) {
+            val c = Ai.launchCommand(f)!!.substringAfter("-m ").substringBefore(" --host")
+            assertEquals(java.io.File(m, f).path, sh("printf '%s' $c"))
+        }
+    }
+
+    @Test fun templateInfoIsReadOnlyAndHonest() {
+        assertTrue(Ai.templateInfo(Ai.Probe(200, "{\"chat_template\":\"{% for m in messages %}x{% endfor %}\",\"eos_token\":\"<|im_end|>\"}")).contains("starts: {% for"))
+        assertTrue(Ai.templateInfo(Ai.Probe(200, "{\"total_slots\":1}")).contains("not shown by /props"))
+        assertTrue(Ai.templateInfo(null).contains("not available"))
+    }
+
+    @Test fun friendlyStatusHasNoTechnicalText() {
+        assertEquals("Ready.", Ai.friendly(Ai.Server.Ours("/x/qwen1.5b.gguf"), false))
+        assertFalse(Ai.friendly(Ai.Server.Unknown("HTTP 500 {\"x\":1}"), false).contains("500"))
+        assertTrue(Ai.friendly(Ai.Server.Free, false).contains("Termux"))
     }
 }
