@@ -173,10 +173,10 @@ fun LinuxScreen(ai: AiState, chat: ChatState) {
         var dispNote by remember { mutableStateOf("") }
         if (open == null) Column(Modifier.fillMaxWidth().border(1.dp, C.line, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Desktop display (X11)", style = Mono.copy(color = C.text, fontSize = 14.sp))
-            Text("A real Linux graphical screen inside this app. It needs the display server running in Termux first. Nothing starts until you tap.", style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 14.sp))
+            Text("The screen for a Linux graphical session inside this app. It only shows something once a display server is running in Termux. Nothing starts until you tap.", style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 14.sp))
             SmallButton("Open display") {
                 dispNote = try {
-                    ctx.startActivity(android.content.Intent().setClassName(ctx.packageName, LinuxDesk.DISPLAY_ACTIVITY)); "Display opened."
+                    ctx.startActivity(android.content.Intent().setClassName(ctx.packageName, LinuxDesk.DISPLAY_ACTIVITY)); "The display screen opened. That does not show the server is running; a black screen means it is not."
                 } catch (e: Exception) { LinuxDesk.DISPLAY_NOTE }
             }
             if (dispNote.isNotBlank()) Text(dispNote, style = Mono.copy(color = C.accent, fontSize = 12.sp))
