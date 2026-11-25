@@ -30,11 +30,12 @@ object Agent {
         val system: String = DEFAULT_SYSTEM,
     )
 
-    data class Turn(val role: String, val content: String)
+    /** One message. An assistant turn with [toolName] is a tool call (with [id] and its raw arguments); a tool turn answers [id]. */
+    data class Turn(val role: String, val content: String, val id: String? = null, val toolName: String? = null, val argsJson: String? = null)
 
     sealed class Reply {
         data class Final(val text: String) : Reply()
-        data class Tool(val name: String, val args: Map<String, String>) : Reply()
+        data class Tool(val name: String, val args: Map<String, String>, val id: String = "call", val argsJson: String = "{}") : Reply()
         data class Bad(val why: String) : Reply()
     }
 
@@ -129,6 +130,7 @@ object Agent {
         model: (List<Turn>) -> Reply,
         confirm: (String) -> Boolean = { false },
         stopped: () -> Boolean = { false },
+        onStep: (Step) -> Unit = {},
     ): Outcome {
         val turns = arrayListOf(Turn("system", s.system), Turn("user", task))
         val steps = ArrayList<Step>()
@@ -143,21 +145,23 @@ object Agent {
                 is Reply.Final -> return Outcome(End.DONE, r.text, steps)
                 is Reply.Bad -> {
                     bad++
-                    steps.add(Step(steps.size + 1, "?", "", "rejected: " + r.why, false))
+                    val st = Step(steps.size + 1, "?", "", "rejected: " + r.why, false); steps.add(st); onStep(st)
                     if (bad >= MAX_BAD_IN_A_ROW) return Outcome(End.MODEL_ERROR, r.why, steps)
                     turns.add(Turn("user", "Your last reply could not be used: " + r.why + ". Use exactly one of: " + TOOLS.joinToString(", ") + "."))
                 }
                 is Reply.Tool -> {
                     if (r.name !in TOOLS) {
                         bad++
-                        steps.add(Step(steps.size + 1, r.name.take(40), "", "rejected: unknown tool", false))
+                        val st = Step(steps.size + 1, r.name.take(40), "", "rejected: unknown tool", false); steps.add(st); onStep(st)
                         if (bad >= MAX_BAD_IN_A_ROW) return Outcome(End.MODEL_ERROR, "unknown tool", steps)
-                        turns.add(Turn("user", "There is no tool named that. Use exactly one of: " + TOOLS.joinToString(", ") + "."))
+                        turns.add(Turn("assistant", "", r.id, r.name.take(60), "{}"))
+                        turns.add(Turn("tool", "error: there is no tool with that name. Use exactly one of: " + TOOLS.joinToString(", ") + ".", r.id))
                     } else {
                         bad = 0
                         val (ok, res) = exec(r.name, r.args, s, env, confirm)
-                        steps.add(Step(steps.size + 1, r.name, describe(r.name, r.args), res, ok))
-                        turns.add(Turn("tool", r.name + ": " + res))
+                        val st = Step(steps.size + 1, r.name, describe(r.name, r.args), res, ok); steps.add(st); onStep(st)
+                        turns.add(Turn("assistant", "", r.id, r.name, r.argsJson))
+                        turns.add(Turn("tool", res, r.id))
                     }
                 }
             }
