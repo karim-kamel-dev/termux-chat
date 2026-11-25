@@ -134,6 +134,8 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           echo "pwd=$(pwd)"; ls xkbroot | head; ls -d xkbroot/data/data/com.termux/files/usr/share/xkeyboard-config-2
           XKB="$(pwd)/xkbroot/data/data/com.termux/files/usr/share/xkeyboard-config-2"
+          rm -rf /tmp/xkbflat; cp -rL "$XKB" /tmp/xkbflat || echo "DIAG cp -L failed"
+          XKB=/tmp/xkbflat; echo "DIAG flat files: $(find $XKB -type f | wc -l), symlinks left: $(find $XKB -type l | wc -l)"
           echo "XKB=$XKB"
           adb wait-for-device
           until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 2; done
