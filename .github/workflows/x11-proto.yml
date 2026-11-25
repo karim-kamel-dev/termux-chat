@@ -132,8 +132,8 @@ jobs:
         run: |
           cat > emu.sh <<'SH'
           APK=app/build/outputs/apk/debug/app-debug.apk
-          echo "pwd=$(pwd)"; ls xkbroot | head; ls -d xkbroot/data/data/com.termux/files/usr/share/X11/xkb
-          XKB="$(pwd)/xkbroot/data/data/com.termux/files/usr/share/X11/xkb"
+          echo "pwd=$(pwd)"; ls xkbroot | head; ls -d xkbroot/data/data/com.termux/files/usr/share/xkeyboard-config-2
+          XKB="$(pwd)/xkbroot/data/data/com.termux/files/usr/share/xkeyboard-config-2"
           echo "XKB=$XKB"
           adb wait-for-device
           until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 2; done
