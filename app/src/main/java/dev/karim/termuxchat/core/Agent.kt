@@ -7,11 +7,12 @@ package dev.karim.termuxchat.core
  * Safety rules enforced here:
  *  - only the four named tools exist; a malformed tool name is rejected, never guessed;
  *  - file tools only touch paths under the allowed roots (checked on the normalized path);
- *  - run_command is OFF unless the settings turn it on, and sensitive commands still ask first;
+ *  - every run_command is shown to the user and runs only after a yes (confirm is called for each one; the
+ *    default confirm says no, so nothing runs unless a caller wires a real approval). The settings can also turn commands off;
  *  - the loop stops at maxSteps or when the user stops it;
  *  - a file is backed up before it is overwritten;
  *  - every result handed back to the model is clipped.
- * Allowed roots do NOT limit what a shell command can touch. That is why commands are off by default.
+ * Allowed roots do NOT limit what a shell command can touch. That is why every command needs a yes.
  */
 object Agent {
     const val MAX_RESULT_CHARS = 2000
@@ -25,7 +26,7 @@ object Agent {
     data class Settings(
         val roots: List<String>,
         val maxSteps: Int = 8,
-        val commandsEnabled: Boolean = false,
+        val commandsEnabled: Boolean = true,
         val system: String = DEFAULT_SYSTEM,
     )
 
@@ -110,7 +111,7 @@ object Agent {
                 "run_command" -> {
                     val c = need("command") ?: return false to "missing argument: command"
                     if (!s.commandsEnabled) return false to "denied: commands are turned off in the agent settings"
-                    if (Danger.needsConfirm(c) && !confirm(c)) return false to "declined by the user"
+                    if (!confirm(c)) return false to "declined by the user"
                     val (code, out) = env.run(c)
                     return (code == 0) to ("exit " + code + "\n" + clip(out))
                 }
