@@ -110,10 +110,11 @@ class ChatState(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             TermuxResults.flow.collect { r ->
                 if (taskListIds.remove(r.executionId)) {
-                    val l = Tasks.parse(Session.split(r.stdout).first)
+                    val listing = Session.split(r.stdout).first
+                    val l = Tasks.parse(listing)
                     tasks = l; tasksBusy = false
                     stopAsked.removeAll { pid -> l.none { it.pid == pid } }
-                    tasksNote = r.error ?: if (l.isEmpty()) "Nothing is running in Termux that this app can see." else ""
+                    tasksNote = r.error ?: if (l.isEmpty()) "Nothing is running in Termux that this app can see." else Tasks.truncatedCount(listing).let { n -> if (n > 0) "Showing the first ${Tasks.MAX_LISTED} processes. $n more are not shown." else "" }
                     return@collect
                 }
                 if (taskStopIds.remove(r.executionId)) {
