@@ -349,6 +349,49 @@ jobs:
           echo "U FATAL lines: $(grep -c FATAL emu4-logcat.txt)"; grep -m5 -A3 FATAL emu4-logcat.txt
           SH_emu4_sh
 
+      - name: Write phase 5 scripts (raw X input events from Android input)
+        if: matrix.abi == 'x86_64'
+        run: |
+          cat > t5a.sh <<'SH_t5a_sh'
+          # raw X input events from the server, independent of window focus, plus a focus-dependent xev window
+          export TMPDIR="$PREFIX/tmp" DISPLAY=:0
+          export LD_LIBRARY_PATH="$PREFIX/lib"
+          apt-cache search xinput 2>&1 | head -5; apt-cache search xev 2>&1 | head -5
+          apt-get install -y xorg-xinput xorg-xev 2>&1 | tail -4
+          unset LD_LIBRARY_PATH
+          for n in xinput xev; do echo "T5 $n: $(command -v $n || echo MISSING)"; done
+          rm -f "$HOME/xi.txt" "$HOME/xev.txt"
+          nohup xinput test-xi2 --root > "$HOME/xi.txt" 2>&1 &
+          nohup xev -geometry 300x200+0+0 > "$HOME/xev.txt" 2>&1 &
+          sleep 4
+          echo "T5 started: $(ps -A 2>/dev/null | grep -E 'xinput|xev' | grep -v grep | wc -l) processes; xi bytes $(wc -c < $HOME/xi.txt), xev bytes $(wc -c < $HOME/xev.txt)"
+          SH_t5a_sh
+          cat > t5b.sh <<'SH_t5b_sh'
+          echo "T5 xinput raw events (server level):"; grep -E "^EVENT type" "$HOME/xi.txt" | sort | uniq -c
+          echo "T5 xinput sample:"; head -30 "$HOME/xi.txt" | cut -c1-140
+          echo "T5 xev events (window level, needs pointer or focus in the window):"; grep -E "^(KeyPress|KeyRelease|ButtonPress|ButtonRelease|MotionNotify|FocusIn|EnterNotify)" "$HOME/xev.txt" | sort | uniq -c
+          echo "T5 xev keys:"; grep -E "keysym" "$HOME/xev.txt" | head -12 | cut -c1-140
+          for p in $(ps -A | grep -E 'xinput|xev' | grep -v grep | awk '{print $1}'); do kill $p 2>/dev/null; done
+          SH_t5b_sh
+          cat > emu5.sh <<'SH_emu5_sh'
+          T=com.termux; P=/data/data/com.termux/files/usr
+          RT="run-as $T env HOME=/data/data/com.termux/files/home PREFIX=$P PATH=$P/bin:/system/bin:/system/xbin LANG=en_US.UTF-8"
+          adb shell am start -n dev.karim.termuxchat/com.termux.x11.MainActivity
+          sleep 4
+          adb push t5a.sh /data/local/tmp/t5a.sh; adb push t5b.sh /data/local/tmp/t5b.sh; adb shell chmod 755 /data/local/tmp/t5a.sh /data/local/tmp/t5b.sh
+          adb shell "$RT $P/bin/bash /data/local/tmp/t5a.sh" 2>&1 | tee emu5-a.txt
+          adb exec-out screencap -p > emu5-shot-before.png
+          adb shell input tap 100 80; sleep 1
+          adb shell input swipe 100 80 100 80 400; sleep 1
+          adb shell input swipe 60 60 160 120 300; sleep 1
+          adb shell input text hello
+          adb shell input keyevent 66
+          adb shell input keyevent KEYCODE_A
+          sleep 3
+          adb exec-out screencap -p > emu5-shot-after.png
+          adb shell "$RT $P/bin/bash /data/local/tmp/t5b.sh" 2>&1 | tee emu5-b.txt
+          SH_emu5_sh
+
       - name: Enable KVM
         if: matrix.abi == 'x86_64'
         continue-on-error: true
@@ -368,7 +411,8 @@ jobs:
             bash emu.sh
             bash emu2.sh
             bash emu3.sh
-            bash emu4.sh
+            bash emu5.sh
+            bash emu4.sh 2>&1 | tee emu4.txt
 
       - name: Upload emulator evidence
         if: always() && matrix.abi == 'x86_64'
@@ -385,6 +429,9 @@ jobs:
             emu2-logcat.txt
             emu3-*.txt
             emu3-*.png
+            emu5-*.txt
+            emu5-*.png
+            emu4.txt
             emu4-shot.png
             emu4-logcat.txt
           if-no-files-found: ignore
