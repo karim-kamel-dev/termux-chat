@@ -1,0 +1,172 @@
+package dev.karim.termuxchat.core
+
+/**
+ * Agent loop core. Pure logic: no network, no Android, no files. The model and the tools are
+ * passed in, so tests use fakes and the app wires the real ones later.
+ *
+ * Safety rules enforced here:
+ *  - only the four named tools exist; a malformed tool name is rejected, never guessed;
+ *  - file tools only touch paths under the allowed roots (checked on the normalized path);
+ *  - run_command is OFF unless the settings turn it on, and sensitive commands still ask first;
+ *  - the loop stops at maxSteps or when the user stops it;
+ *  - a file is backed up before it is overwritten;
+ *  - every result handed back to the model is clipped.
+ * Allowed roots do NOT limit what a shell command can touch. That is why commands are off by default.
+ */
+object Agent {
+    const val MAX_RESULT_CHARS = 2000
+    const val MAX_BAD_IN_A_ROW = 2
+    val TOOLS = listOf("read_file", "write_file", "list_dir", "run_command")
+
+    const val DEFAULT_SYSTEM = "You are an agent working in a Linux home folder. Use the tools to do the task, one step at a time. " +
+        "Tools: read_file(path), write_file(path, content), list_dir(path), run_command(command). " +
+        "Reply with plain text only when the task is finished."
+
+    data class Settings(
+        val roots: List<String>,
+        val maxSteps: Int = 8,
+        val commandsEnabled: Boolean = false,
+        val system: String = DEFAULT_SYSTEM,
+    )
+
+    data class Turn(val role: String, val content: String)
+
+    sealed class Reply {
+        data class Final(val text: String) : Reply()
+        data class Tool(val name: String, val args: Map<String, String>) : Reply()
+        data class Bad(val why: String) : Reply()
+    }
+
+    interface Env {
+        fun read(path: String): String
+        fun write(path: String, text: String)
+        fun list(path: String): List<String>
+        fun exists(path: String): Boolean
+        /** Copies the file next to itself and returns the backup path. */
+        fun backup(path: String): String
+        fun run(command: String): Pair<Int, String>
+    }
+
+    data class Step(val n: Int, val tool: String, val input: String, val result: String, val ok: Boolean)
+
+    enum class End { DONE, MAX_STEPS, STOPPED, MODEL_ERROR, MODEL_FAILED }
+
+    data class Outcome(val end: End, val text: String, val steps: List<Step>)
+
+    /** Absolute path with "." and ".." resolved, or null when it is relative or climbs above "/". */
+    fun normalize(path: String): String? {
+        if (!path.startsWith("/")) return null
+        val out = ArrayList<String>()
+        for (part in path.split('/')) {
+            when (part) {
+                "", "." -> {}
+                ".." -> { if (out.isEmpty()) return null; out.removeAt(out.size - 1) }
+                else -> out.add(part)
+            }
+        }
+        return "/" + out.joinToString("/")
+    }
+
+    fun allowed(path: String, roots: List<String>): Boolean {
+        val p = normalize(path) ?: return false
+        return roots.any { r ->
+            val root = normalize(r) ?: return@any false
+            if (root == "/") false else p == root || p.startsWith(root + "/")
+        }
+    }
+
+    fun clip(s: String, max: Int = MAX_RESULT_CHARS): String =
+        if (s.length <= max) s else s.take(max) + "\n[cut: " + (s.length - max) + " more characters]"
+
+    fun describe(tool: String, args: Map<String, String>): String = when (tool) {
+        "run_command" -> args["command"].orEmpty()
+        "write_file" -> args["path"].orEmpty() + " (" + (args["content"]?.length ?: 0) + " chars)"
+        else -> args["path"].orEmpty()
+    }.take(200)
+
+    private fun exec(tool: String, a: Map<String, String>, s: Settings, env: Env, confirm: (String) -> Boolean): Pair<Boolean, String> {
+        fun need(k: String): String? = a[k]?.takeIf { it.isNotEmpty() }
+        try {
+            when (tool) {
+                "read_file" -> {
+                    val p = need("path") ?: return false to "missing argument: path"
+                    if (!allowed(p, s.roots)) return false to "denied: path is outside the allowed folders"
+                    return true to clip(env.read(normalize(p)!!))
+                }
+                "list_dir" -> {
+                    val p = need("path") ?: return false to "missing argument: path"
+                    if (!allowed(p, s.roots)) return false to "denied: path is outside the allowed folders"
+                    return true to clip(env.list(normalize(p)!!).joinToString("\n"))
+                }
+                "write_file" -> {
+                    val p = need("path") ?: return false to "missing argument: path"
+                    val c = a["content"] ?: return false to "missing argument: content"
+                    if (!allowed(p, s.roots)) return false to "denied: path is outside the allowed folders"
+                    val np = normalize(p)!!
+                    val bak = if (env.exists(np)) env.backup(np) else null
+                    env.write(np, c)
+                    return true to "wrote " + c.length + " characters" + (if (bak != null) "; backup: $bak" else "")
+                }
+                "run_command" -> {
+                    val c = need("command") ?: return false to "missing argument: command"
+                    if (!s.commandsEnabled) return false to "denied: commands are turned off in the agent settings"
+                    if (Danger.needsConfirm(c) && !confirm(c)) return false to "declined by the user"
+                    val (code, out) = env.run(c)
+                    return (code == 0) to ("exit " + code + "\n" + clip(out))
+                }
+            }
+        } catch (e: Exception) {
+            return false to "error: " + (e.message ?: e.javaClass.simpleName).take(200)
+        }
+        return false to "unknown tool"
+    }
+
+    fun run(
+        task: String,
+        s: Settings,
+        env: Env,
+        model: (List<Turn>) -> Reply,
+        confirm: (String) -> Boolean = { false },
+        stopped: () -> Boolean = { false },
+    ): Outcome {
+        val turns = arrayListOf(Turn("system", s.system), Turn("user", task))
+        val steps = ArrayList<Step>()
+        var bad = 0
+        while (true) {
+            if (stopped()) return Outcome(End.STOPPED, "", steps)
+            if (steps.size >= s.maxSteps) return Outcome(End.MAX_STEPS, "", steps)
+            val r = try { model(turns) } catch (e: Exception) {
+                return Outcome(End.MODEL_FAILED, (e.message ?: e.javaClass.simpleName).take(300), steps)
+            }
+            when (r) {
+                is Reply.Final -> return Outcome(End.DONE, r.text, steps)
+                is Reply.Bad -> {
+                    bad++
+                    steps.add(Step(steps.size + 1, "?", "", "rejected: " + r.why, false))
+                    if (bad >= MAX_BAD_IN_A_ROW) return Outcome(End.MODEL_ERROR, r.why, steps)
+                    turns.add(Turn("user", "Your last reply could not be used: " + r.why + ". Use exactly one of: " + TOOLS.joinToString(", ") + "."))
+                }
+                is Reply.Tool -> {
+                    if (r.name !in TOOLS) {
+                        bad++
+                        steps.add(Step(steps.size + 1, r.name.take(40), "", "rejected: unknown tool", false))
+                        if (bad >= MAX_BAD_IN_A_ROW) return Outcome(End.MODEL_ERROR, "unknown tool", steps)
+                        turns.add(Turn("user", "There is no tool named that. Use exactly one of: " + TOOLS.joinToString(", ") + "."))
+                    } else {
+                        bad = 0
+                        val (ok, res) = exec(r.name, r.args, s, env, confirm)
+                        steps.add(Step(steps.size + 1, r.name, describe(r.name, r.args), res, ok))
+                        turns.add(Turn("tool", r.name + ": " + res))
+                    }
+                }
+            }
+        }
+    }
+
+    /** Plain-text log of a finished or stopped run, for the copy and save buttons. */
+    fun logText(o: Outcome): String = buildString {
+        for (st in o.steps) append(st.n).append(". ").append(st.tool).append(if (st.ok) " ok  " else " FAILED  ").append(st.input).append("\n   ").append(st.result.replace("\n", "\n   ")).append("\n")
+        append("end: ").append(o.end.name.lowercase())
+        if (o.text.isNotEmpty()) append("\n").append(o.text)
+    }
+}
