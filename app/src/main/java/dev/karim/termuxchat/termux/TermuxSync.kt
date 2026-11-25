@@ -54,6 +54,13 @@ class TermuxEnv(private val ctx: Context) : Agent.Env {
         if (r.exitCode != 0) fail(r, "cannot list")
         return out(r).lines().filter { it.isNotBlank() }
     }
+    /** Nearest existing parent (or the path itself) goes through realpath; the missing tail has no links. Null on any failure. */
+    override fun resolve(path: String): String? {
+        val script = "p=" + Shell.quote(path) + "; s=; while [ ! -e \"\$p\" ] && [ ! -L \"\$p\" ] && [ \"\$p\" != / ]; do s=\"/\$(basename \"\$p\")\$s\"; p=\$(dirname \"\$p\"); done; r=\$(realpath -- \"\$p\") || exit 1; printf %s \"\$r\$s\""
+        val r = try { TermuxSync.exec(ctx, script) } catch (e: Exception) { return null }
+        val o = out(r)
+        return if (r.exitCode == 0 && o.startsWith("/") && !o.contains('\n')) o else null
+    }
     override fun exists(path: String): Boolean = TermuxSync.exec(ctx, "test -e " + Shell.quote(path)).exitCode == 0
     override fun backup(path: String): String {
         val b = path + ".bak-" + System.currentTimeMillis()
