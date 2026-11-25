@@ -142,7 +142,10 @@ jobs:
           adb shell pm path dev.karim.termuxchat
           adb shell dumpsys package dev.karim.termuxchat | grep -iE "com.termux.x11.MainActivity|LorieApp" | head -10
           adb push shell-loader/build/outputs/apk/release/shell-loader.apk /data/local/tmp/loader.apk
-          adb push "$XKB" /data/local/tmp/xkb
+          echo "DIAG whoami=$(id -un) cwd=$(pwd)"; ls -ld "$XKB" "$XKB/.." ; stat "$XKB" | head -3 ; ls "$XKB" | head -5
+          adb shell mkdir -p /data/local/tmp/xkb
+          adb push "$XKB/." /data/local/tmp/xkb/ || echo "DIAG push failed"
+          adb shell ls /data/local/tmp/xkb | head -5
           adb shell mkdir -p /data/local/tmp/x11tmp
           adb shell "TMPDIR=/data/local/tmp/x11tmp XKB_CONFIG_ROOT=/data/local/tmp/xkb CLASSPATH=/data/local/tmp/loader.apk nohup app_process -Xnoimage-dex2oat / --nice-name=termux-x11 com.termux.x11.Loader :0 > /data/local/tmp/x11.log 2>&1 &"
           sleep 20
