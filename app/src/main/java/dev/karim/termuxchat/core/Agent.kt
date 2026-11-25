@@ -55,7 +55,8 @@ object Agent {
 
     enum class End { DONE, MAX_STEPS, STOPPED, MODEL_ERROR, MODEL_FAILED }
 
-    data class Outcome(val end: End, val text: String, val steps: List<Step>)
+    /** [turns] is the full conversation at the end of the run, so a run that stopped on a quota or network error can be resumed with it. */
+    data class Outcome(val end: End, val text: String, val steps: List<Step>, val turns: List<Turn> = emptyList())
 
     /** Absolute path with "." and ".." resolved, or null when it is relative or climbs above "/". */
     fun normalize(path: String): String? {
@@ -140,30 +141,32 @@ object Agent {
         confirm: (String) -> Boolean = { false },
         stopped: () -> Boolean = { false },
         onStep: (Step) -> Unit = {},
+        resume: List<Turn>? = null,
     ): Outcome {
-        val turns = arrayListOf(Turn("system", s.system), Turn("user", task))
+        // A resumed run continues the saved conversation. Nothing that already ran is run again; maxSteps counts this segment only.
+        val turns = if (resume != null && resume.isNotEmpty()) ArrayList(resume) else arrayListOf(Turn("system", s.system), Turn("user", task))
         val steps = ArrayList<Step>()
         var bad = 0
         val seen = HashMap<String, String>()
         while (true) {
-            if (stopped()) return Outcome(End.STOPPED, "", steps)
-            if (steps.size >= s.maxSteps) return Outcome(End.MAX_STEPS, "", steps)
+            if (stopped()) return Outcome(End.STOPPED, "", steps, turns.toList())
+            if (steps.size >= s.maxSteps) return Outcome(End.MAX_STEPS, "", steps, turns.toList())
             val r = try { model(turns) } catch (e: Exception) {
-                return Outcome(End.MODEL_FAILED, (e.message ?: e.javaClass.simpleName).take(300), steps)
+                return Outcome(End.MODEL_FAILED, (e.message ?: e.javaClass.simpleName).take(300), steps, turns.toList())
             }
             when (r) {
-                is Reply.Final -> return Outcome(End.DONE, r.text, steps)
+                is Reply.Final -> return Outcome(End.DONE, r.text, steps, turns.toList())
                 is Reply.Bad -> {
                     bad++
                     val st = Step(steps.size + 1, "?", "", "rejected: " + r.why, false); steps.add(st); onStep(st)
-                    if (bad >= MAX_BAD_IN_A_ROW) return Outcome(End.MODEL_ERROR, r.why, steps)
+                    if (bad >= MAX_BAD_IN_A_ROW) return Outcome(End.MODEL_ERROR, r.why, steps, turns.toList())
                     turns.add(Turn("user", "Your last reply could not be used: " + r.why + ". Use exactly one of: " + TOOLS.joinToString(", ") + "."))
                 }
                 is Reply.Tool -> {
                     if (r.name !in TOOLS) {
                         bad++
                         val st = Step(steps.size + 1, r.name.take(40), "", "rejected: unknown tool", false); steps.add(st); onStep(st)
-                        if (bad >= MAX_BAD_IN_A_ROW) return Outcome(End.MODEL_ERROR, "unknown tool", steps)
+                        if (bad >= MAX_BAD_IN_A_ROW) return Outcome(End.MODEL_ERROR, "unknown tool", steps, turns.toList())
                         turns.add(Turn("assistant", "", r.id, r.name.take(60), "{}"))
                         turns.add(Turn("tool", "error: there is no tool with that name. Use exactly one of: " + TOOLS.joinToString(", ") + ".", r.id))
                     } else {
