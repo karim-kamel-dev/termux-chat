@@ -41,11 +41,11 @@ import dev.karim.termuxchat.core.RunRequest
 import dev.karim.termuxchat.core.Ai
 import dev.karim.termuxchat.core.Linux
 
-enum class Page(val label: String) { TERMUX("Termux"), AI("AI"), LINUX("Linux") }
+enum class Page(val label: String) { TERMUX("Termux"), AI("AI"), LINUX("Linux"), AGENT("Agent") }
 
 /** Three plain pages. Pages organise the app; each one says where its commands actually run. */
 @Composable
-fun Root(chat: ChatState, ai: AiState, onRequestPermission: () -> Unit, initial: Page = Page.TERMUX) {
+fun Root(chat: ChatState, ai: AiState, onRequestPermission: () -> Unit, initial: Page = Page.TERMUX, agent: AgentState? = null) {
     var page by rememberSaveable { mutableStateOf(initial) }
     Column(Modifier.fillMaxSize().background(C.bg).systemBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -75,6 +75,7 @@ fun Root(chat: ChatState, ai: AiState, onRequestPermission: () -> Unit, initial:
                 }
                 Page.AI -> AiScreen(ai, chat)
                 Page.LINUX -> LinuxScreen(ai, chat)
+                Page.AGENT -> if (agent != null) AgentScreen(agent)
             }
         }
     }
