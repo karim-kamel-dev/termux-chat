@@ -22,6 +22,7 @@ import dev.karim.termuxchat.ui.TermuxChatTheme
 class MainActivity : ComponentActivity() {
     private val state: ChatState by viewModels()
     private val ai: dev.karim.termuxchat.ui.AiState by viewModels()
+    private val agent: dev.karim.termuxchat.ui.AgentState by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         CrashLog.install(this)
@@ -36,7 +37,7 @@ class MainActivity : ComponentActivity() {
             }
             var crash by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(CrashLog.read(this@MainActivity)) }
             TermuxChatTheme {
-                dev.karim.termuxchat.ui.Root(state, ai, onRequestPermission = { launcher.launch(TermuxRunner.PERMISSION) })
+                dev.karim.termuxchat.ui.Root(state, ai, onRequestPermission = { launcher.launch(TermuxRunner.PERMISSION) }, agent = agent)
                 crash?.let { text ->
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = { CrashLog.clear(this@MainActivity); crash = null },
