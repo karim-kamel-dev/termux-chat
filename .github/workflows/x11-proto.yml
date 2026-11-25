@@ -181,8 +181,12 @@ jobs:
           echo "T1 id: $(id)"
           echo "T1 prefix: $PREFIX"; ls "$PREFIX/bin" | wc -l
           mkdir -p "$PREFIX/tmp"
-          apt-get update 2>&1 | tail -5
+          export LD_LIBRARY_PATH="$PREFIX/lib"
+          apt-get update 2>&1 | tail -3
+          apt-get install -y x11-repo 2>&1 | tail -5
+          apt-get update 2>&1 | tail -3
           apt-get install -y xterm 2>&1 | tail -15
+          unset LD_LIBRARY_PATH
           echo "T1 xterm: $(command -v xterm || echo MISSING)"
           export TMPDIR="$PREFIX/tmp" XKB_CONFIG_ROOT=/data/local/tmp/xkb CLASSPATH=/data/local/tmp/loader.apk
           nohup app_process -Xnoimage-dex2oat / --nice-name=termux-x11 com.termux.x11.Loader :0 > "$HOME/x11-termux.log" 2>&1 &
@@ -201,8 +205,9 @@ jobs:
           SH
           cat > emu2.sh <<'SH'
           T=com.termux; P=/data/data/com.termux/files/usr
-          RT="run-as $T env -i HOME=/data/data/com.termux/files/home PREFIX=$P PATH=$P/bin LD_LIBRARY_PATH=$P/lib LANG=en_US.UTF-8"
-          adb shell pkill -f termux-x11 || true
+          RT="run-as $T env HOME=/data/data/com.termux/files/home PREFIX=$P PATH=$P/bin:/system/bin:/system/xbin LANG=en_US.UTF-8"
+          adb shell 'kill $(ps -A | grep termux-x11 | awk "{print \$2}")' || true
+          adb shell am force-stop dev.karim.termuxchat
           adb install -r termux.apk
           adb shell am start -n com.termux/com.termux.app.TermuxActivity
           for i in $(seq 1 60); do adb shell "run-as $T ls $P/bin/bash" >/dev/null 2>&1 && break; sleep 3; done
