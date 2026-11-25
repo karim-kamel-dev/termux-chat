@@ -17,6 +17,8 @@ package dev.karim.termuxchat.core
 object Agent {
     const val MAX_RESULT_CHARS = 2000
     const val MAX_BAD_IN_A_ROW = 2
+    const val DANGLING_NOTE = "error: the app stopped before the result of this call was saved. It may or may not have run. It was NOT run again. Check the current state (list or read the files) before repeating anything."
+
     val TOOLS = listOf("read_file", "write_file", "list_dir", "run_command")
 
     const val DEFAULT_SYSTEM = "You are an agent working in a Linux home folder. Use the tools to do the task, one step at a time. " +
@@ -142,9 +144,29 @@ object Agent {
         stopped: () -> Boolean = { false },
         onStep: (Step) -> Unit = {},
         resume: List<Turn>? = null,
+        onTurns: (List<Turn>) -> Unit = {},
     ): Outcome {
         // A resumed run continues the saved conversation. Nothing that already ran is run again; maxSteps counts this segment only.
         val turns = if (resume != null && resume.isNotEmpty()) ArrayList(resume) else arrayListOf(Turn("system", s.system), Turn("user", task))
+        // Write-ahead rule: a tool call is recorded in the conversation (and handed to onTurns) BEFORE it runs, its result after.
+        // If the app died in between, the saved conversation holds a call with no result. A resume never runs such a call again:
+        // it adds a result saying the outcome is unknown (it may or may not have run), so the model and the user check the real state first.
+        // If saving fails, nothing runs (fail closed).
+        var closed = false
+        run {
+            var i = 0
+            while (i < turns.size) {
+                val t = turns[i]
+                if (t.role == "assistant" && t.toolName != null) {
+                    val answered = turns.drop(i + 1).any { it.role == "tool" && it.id == t.id }
+                    if (!answered) { turns.add(i + 1, Turn("tool", DANGLING_NOTE, t.id)); closed = true }
+                }
+                i++
+            }
+        }
+        if (closed) try { onTurns(turns.toList()) } catch (e: Exception) {
+            return Outcome(End.MODEL_FAILED, "could not save progress; nothing was run", emptyList(), turns.toList())
+        }
         val steps = ArrayList<Step>()
         var bad = 0
         val seen = HashMap<String, String>()
@@ -171,14 +193,22 @@ object Agent {
                         turns.add(Turn("tool", "error: there is no tool with that name. Use exactly one of: " + TOOLS.joinToString(", ") + ".", r.id))
                     } else {
                         bad = 0
+                        turns.add(Turn("assistant", "", r.id, r.name, r.argsJson))
+                        try { onTurns(turns.toList()) } catch (e: Exception) {
+                            // The call could not be recorded first, so it is not run. The call is dropped from the conversation again.
+                            turns.removeAt(turns.size - 1)
+                            return Outcome(End.MODEL_FAILED, "could not save progress; the command was not run", steps, turns.toList())
+                        }
                         val (ok, res) = exec(r.name, r.args, s, env, confirm)
                         val st = Step(steps.size + 1, r.name, describe(r.name, r.args), res, ok); steps.add(st); onStep(st)
                         // Engine r2: when the model repeats an identical call and gets an identical result, tell it so in the tool turn only.
                         val key = r.name + "\u0000" + r.argsJson
                         val repeated = seen[key] == res
                         seen[key] = res
-                        turns.add(Turn("assistant", "", r.id, r.name, r.argsJson))
                         turns.add(Turn("tool", if (repeated) res + "\n(Note: this is the same call with the same result as before. Do something different.)" else res, r.id))
+                        try { onTurns(turns.toList()) } catch (e: Exception) {
+                            return Outcome(End.MODEL_FAILED, "the step ran but its result could not be saved", steps, turns.toList())
+                        }
                     }
                 }
             }
