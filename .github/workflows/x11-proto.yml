@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: x11-embed-${{ github.ref }}
@@ -225,6 +226,129 @@ jobs:
           echo "DIAG2 logcat X lines:"; grep -iE "LorieNative|xkb|Server stopped|tx11-request|FATAL|termux-x11" emu2-logcat.txt | tail -40
           SH
 
+      - name: Fetch APKs for the upgrade test (main build and agent-ui preview)
+        if: matrix.abi == 'x86_64'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p upg/old upg/new
+          gh run download 45413448165 -R karim-kamel-dev/termux-chat -n termux-chat-debug-apk -D upg/old
+          gh run download 45579025218 -R karim-kamel-dev/termux-chat -n termux-chat-debug-apk -D upg/new
+          find upg -type f | xargs ls -l
+
+      - name: Write phase 3 and 4 scripts (companion package, Android input, upgrade)
+        if: matrix.abi == 'x86_64'
+        run: |
+          cat > t3.sh <<'SH_t3_sh'
+          # Termux uid: replace the adb-pushed server by Termux's own companion package, start its termux-x11 command
+          export TMPDIR="$PREFIX/tmp"
+          echo "T3 id: $(id)"
+          for p in $(ps -A | grep -E 'termux-x11|xterm' | grep -v grep | awk '{print $1}'); do kill $p 2>/dev/null; done
+          sleep 2; rm -f "$TMPDIR/.X11-unix/X0"
+          export LD_LIBRARY_PATH="$PREFIX/lib"
+          echo "T3 deb info:"; dpkg-deb -I /data/local/tmp/companion.deb 2>&1 | head -20
+          echo "T3 apt install companion:"; apt-get install -y /data/local/tmp/companion.deb 2>&1 | tail -15
+          unset LD_LIBRARY_PATH
+          CMD=$(command -v termux-x11 || echo MISSING); echo "T3 termux-x11 command: $CMD"
+          [ "$CMD" != MISSING ] && head -25 "$CMD"
+          T0=$(date +%s.%N)
+          nohup termux-x11 :0 > "$HOME/x11-companion.log" 2>&1 &
+          for i in $(seq 1 60); do [ -S "$TMPDIR/.X11-unix/X0" ] && break; sleep 0.5; done
+          T1=$(date +%s.%N)
+          echo "T3 socket: $(ls -la $TMPDIR/.X11-unix 2>&1 | tail -1)"
+          echo "T3 companion server start to X0 socket (emulator, includes JVM start): $(echo "$T1 - $T0" | bc 2>/dev/null || awk "BEGIN{print $T1 - $T0}") s"
+          sleep 5
+          echo "T3 server ps:"; ps -A 2>/dev/null | grep -i termux-x11 || echo "no server process"
+          echo "T3 server log:"; cat "$HOME/x11-companion.log"
+          SH_t3_sh
+          cat > t4a.sh <<'SH_t4a_sh'
+          # mouse test: xterm asks for mouse reports, reads the first 6 bytes of a click (raw tty)
+          export TMPDIR="$PREFIX/tmp" DISPLAY=:0
+          rm -f "$HOME/mouse.bin"
+          nohup xterm -geometry 40x12+0+0 -e sh -c 'stty raw -echo; printf "\033[?1000h"; dd bs=1 count=6 of=$HOME/mouse.bin 2>/dev/null; sleep 30' > "$HOME/xt-a.log" 2>&1 &
+          sleep 5; echo "T4a xterm ps:"; ps -A 2>/dev/null | grep -i xterm | head -2; cat "$HOME/xt-a.log"
+          SH_t4a_sh
+          cat > t4b.sh <<'SH_t4b_sh'
+          echo "T4b mouse bytes (expect ESC [ M then 3 bytes if the Android tap reached the X client):"
+          od -c "$HOME/mouse.bin" 2>&1 | head -3
+          for p in $(ps -A | grep xterm | grep -v grep | awk '{print $1}'); do kill $p 2>/dev/null; done
+          SH_t4b_sh
+          cat > t4c.sh <<'SH_t4c_sh'
+          # keyboard test: xterm waits for one line and writes it to a file
+          export TMPDIR="$PREFIX/tmp" DISPLAY=:0
+          rm -f "$HOME/key.txt"
+          nohup xterm -geometry 40x12+0+0 -e sh -c 'read l; echo "GOT:$l" > $HOME/key.txt; sleep 30' > "$HOME/xt-c.log" 2>&1 &
+          sleep 5; echo "T4c xterm ps:"; ps -A 2>/dev/null | grep -i xterm | head -2
+          SH_t4c_sh
+          cat > t4d.sh <<'SH_t4d_sh'
+          echo "T4d keyboard result (expect GOT:hello if Android key events reached the X client):"
+          cat "$HOME/key.txt" 2>&1
+          for p in $(ps -A | grep xterm | grep -v grep | awk '{print $1}'); do kill $p 2>/dev/null; done
+          SH_t4d_sh
+          cat > t4e.sh <<'SH_t4e_sh'
+          # render/scroll load, emulator software GL, NOT phone performance
+          export TMPDIR="$PREFIX/tmp" DISPLAY=:0
+          T0=$(date +%s.%N)
+          xterm -geometry 80x24+0+0 -e sh -c 'seq 1 200000' > "$HOME/xt-e.log" 2>&1
+          T1=$(date +%s.%N)
+          echo "T4e xterm printing 200000 lines took $(awk "BEGIN{print $T1 - $T0}") s (emulator, software rendering)"
+          cat "$HOME/xt-e.log" | head -5
+          SH_t4e_sh
+          cat > emu3.sh <<'SH_emu3_sh'
+          T=com.termux; P=/data/data/com.termux/files/usr
+          RT="run-as $T env HOME=/data/data/com.termux/files/home PREFIX=$P PATH=$P/bin:/system/bin:/system/xbin LANG=en_US.UTF-8"
+          adb shell am force-stop dev.karim.termuxchat
+          adb push shell-loader/build/outputs/companion/*.deb /data/local/tmp/companion.deb
+          for f in t3 t4a t4b t4c t4d t4e; do adb push $f.sh /data/local/tmp/$f.sh; done
+          adb shell chmod 755 /data/local/tmp/t3.sh /data/local/tmp/t4a.sh /data/local/tmp/t4b.sh /data/local/tmp/t4c.sh /data/local/tmp/t4d.sh /data/local/tmp/t4e.sh
+          echo "DIAG3 size: $(adb shell wm size)"
+          adb shell "$RT $P/bin/bash /data/local/tmp/t3.sh" 2>&1 | tee emu3-t3.txt
+          adb shell am start -n dev.karim.termuxchat/com.termux.x11.MainActivity
+          sleep 10
+          adb shell "$RT $P/bin/bash /data/local/tmp/t4a.sh" 2>&1 | tee emu3-t4a.txt
+          adb exec-out screencap -p > emu3-shot-before-tap.png
+          echo "DIAG3 tap (Android touch path): $(adb shell input tap 100 80 2>&1)"
+          sleep 3
+          adb shell "$RT $P/bin/bash /data/local/tmp/t4b.sh" 2>&1 | tee emu3-t4b.txt
+          adb shell "$RT $P/bin/bash /data/local/tmp/t4c.sh" 2>&1 | tee emu3-t4c.txt
+          adb shell input tap 100 80
+          sleep 2
+          adb shell input text hello
+          adb shell input keyevent 66
+          sleep 3
+          adb exec-out screencap -p > emu3-shot-key.png
+          adb shell "$RT $P/bin/bash /data/local/tmp/t4d.sh" 2>&1 | tee emu3-t4d.txt
+          adb shell "$RT $P/bin/bash /data/local/tmp/t4e.sh" 2>&1 | tee emu3-t4e.txt
+          adb logcat -d > emu3-logcat.txt
+          echo "DIAG3 logcat:"; grep -iE "LorieNative|New client|XCB|FATAL|Server stopped|xkb" emu3-logcat.txt | tail -25
+          SH_emu3_sh
+          cat > emu4.sh <<'SH_emu4_sh'
+          # upgrade test: main build installed, marker file written, preview installed over it
+          P=dev.karim.termuxchat
+          OLD=$(find upg/old -name '*.apk' | head -1); NEW=$(find upg/new -name '*.apk' | head -1)
+          echo "U old=$OLD new=$NEW"
+          AS=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          for f in "$OLD" "$NEW"; do echo "U cert $f: $($AS verify --print-certs $f 2>&1 | grep 'SHA-256 digest' | head -1)"; done
+          echo "U uninstall x11 build: $(adb uninstall $P 2>&1 | tail -1)"
+          echo "U install old: $(adb install "$OLD" 2>&1 | tail -1)"
+          adb shell monkey -p $P -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1
+          sleep 6
+          echo "U marker write: $(adb shell "run-as $P sh -c 'mkdir -p files; echo retained-marker > files/marker.txt; ls -la files; ls shared_prefs 2>&1 | head'" 2>&1)"
+          echo "U before: $(adb shell dumpsys package $P | grep -E 'versionCode|firstInstallTime|lastUpdateTime' | tr -s ' ' | tr '\n' ' ')"
+          adb shell am force-stop $P
+          echo "U install new over old (adb install -r, same replace rules as the package installer): $(adb install -r "$NEW" 2>&1 | tail -2 | tr '\n' ' ')"
+          echo "U after: $(adb shell dumpsys package $P | grep -E 'versionCode|firstInstallTime|lastUpdateTime' | tr -s ' ' | tr '\n' ' ')"
+          echo "U marker after: $(adb shell run-as $P cat files/marker.txt 2>&1)"
+          adb logcat -c
+          adb shell monkey -p $P -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1
+          sleep 8
+          echo "U pid after launch: $(adb shell pidof $P 2>&1)"
+          adb exec-out screencap -p > emu4-shot.png
+          adb logcat -d > emu4-logcat.txt
+          echo "U FATAL lines: $(grep -c FATAL emu4-logcat.txt)"; grep -m5 -A3 FATAL emu4-logcat.txt
+          SH_emu4_sh
+
       - name: Enable KVM
         if: matrix.abi == 'x86_64'
         continue-on-error: true
@@ -243,6 +367,8 @@ jobs:
           script: |
             bash emu.sh
             bash emu2.sh
+            bash emu3.sh
+            bash emu4.sh
 
       - name: Upload emulator evidence
         if: always() && matrix.abi == 'x86_64'
@@ -257,6 +383,10 @@ jobs:
             emu2-t1.txt
             emu2-t2.txt
             emu2-logcat.txt
+            emu3-*.txt
+            emu3-*.png
+            emu4-shot.png
+            emu4-logcat.txt
           if-no-files-found: ignore
 
       - name: Upload APK
