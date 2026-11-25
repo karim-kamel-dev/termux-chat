@@ -63,4 +63,32 @@ object AgentWire {
         val text = if (msg.isNull("content")) "" else msg.optString("content", "")
         return if (text.isBlank()) Agent.Reply.Bad("empty reply") else Agent.Reply.Final(text)
     }
+
+    /** Saves a conversation so a run can be resumed later. No secrets are stored: turns hold only task text, tool calls and results. */
+    fun saveTurns(turns: List<Agent.Turn>): String {
+        val a = JSONArray()
+        for (t in turns) a.put(JSONObject().put("role", t.role).put("content", t.content)
+            .put("id", t.id ?: JSONObject.NULL).put("toolName", t.toolName ?: JSONObject.NULL).put("argsJson", t.argsJson ?: JSONObject.NULL))
+        return JSONObject().put("v", 1).put("turns", a).toString()
+    }
+
+    /** The saved conversation, or null when the text is missing, damaged or from another version. Never a guess. */
+    fun loadTurns(text: String): List<Agent.Turn>? {
+        return try {
+            val o = JSONObject(text)
+            if (o.optInt("v", 0) != 1) return null
+            val a = o.getJSONArray("turns")
+            val out = ArrayList<Agent.Turn>()
+            for (i in 0 until a.length()) {
+                val t = a.getJSONObject(i)
+                val role = t.getString("role")
+                if (role !in listOf("system", "user", "assistant", "tool")) return null
+                out.add(Agent.Turn(role, t.getString("content"),
+                    if (t.isNull("id")) null else t.getString("id"),
+                    if (t.isNull("toolName")) null else t.getString("toolName"),
+                    if (t.isNull("argsJson")) null else t.getString("argsJson")))
+            }
+            if (out.isEmpty()) null else out
+        } catch (e: Exception) { null }
+    }
 }
