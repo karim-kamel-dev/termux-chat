@@ -71,6 +71,23 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
+      - name: Print failing test XML and process state (diagnostic)
+        if: always()
+        run: |
+          for f in app/build/test-results/testDebugUnitTest/*.xml; do
+            if grep -q '<failure' "$f"; then echo "=== FAILED XML: $f"; head -c 30000 "$f"; echo; fi
+          done
+          echo "=== process state"; ps -eo pid,ppid,etimes,args | wc -l
+          ps -eo pid,ppid,etimes,args | cut -c1-160 | head -100
+
+      - name: Upload test result XML (diagnostic)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-xml
+          path: app/build/test-results/testDebugUnitTest
+          if-no-files-found: warn
+
       - name: Upload UI screenshots (render evidence)
         if: always()
         uses: actions/upload-artifact@v4
