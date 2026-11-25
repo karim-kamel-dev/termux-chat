@@ -393,6 +393,70 @@ jobs:
           adb shell "$RT $P/bin/bash /data/local/tmp/t5b.sh" 2>&1 | tee emu5-b.txt
           SH_emu5_sh
 
+      - name: Write phase 6 scripts (client focus and pointer paths)
+        if: matrix.abi == 'x86_64'
+        run: |
+          cat > t6a.sh <<'SH_t6a_sh'
+          export TMPDIR="$PREFIX/tmp" DISPLAY=:0
+          export LD_LIBRARY_PATH="$PREFIX/lib"
+          apt-get install -y xdotool xorg-xev 2>&1 | tail -3
+          unset LD_LIBRARY_PATH
+          echo "T6 xdotool: $(command -v xdotool || echo MISSING)"; echo "T6 xev: $(command -v xev || echo MISSING)"
+          rm -f "$HOME/xev6.txt"
+          nohup xev -geometry 300x200+0+0 > "$HOME/xev6.txt" 2>&1 &
+          sleep 3
+          WID=$(xdotool search --onlyvisible --class xev 2>&1 | head -1)
+          echo "T6 xev window id: ${WID:-NONE}"
+          echo "T6 display geometry: $(xdotool getdisplaygeometry 2>&1)"
+          xdotool windowfocus "$WID" 2>&1 | head -2
+          echo "T6 focused window after programmatic windowfocus: $(xdotool getwindowfocus 2>&1)"
+          SH_t6a_sh
+          cat > t6m.sh <<'SH_t6m_sh'
+          export TMPDIR="$PREFIX/tmp" DISPLAY=:0
+          unset LD_LIBRARY_PATH
+          K=$(grep -cE '^Key(Press|Release)' "$HOME/xev6.txt"); B=$(grep -cE '^Button(Press|Release)' "$HOME/xev6.txt"); M=$(grep -cE '^MotionNotify' "$HOME/xev6.txt")
+          echo "T6 [$1] xev window events so far: key=$K button=$B motion=$M; pointer: $(xdotool getmouselocation 2>&1)"
+          SH_t6m_sh
+          cat > t6p.sh <<'SH_t6p_sh'
+          export TMPDIR="$PREFIX/tmp" DISPLAY=:0
+          unset LD_LIBRARY_PATH
+          xdotool key h; sleep 1
+          SH_t6p_sh
+          cat > t6q.sh <<'SH_t6q_sh'
+          export TMPDIR="$PREFIX/tmp" DISPLAY=:0
+          unset LD_LIBRARY_PATH
+          xdotool mousemove 100 80 click 1; sleep 1
+          SH_t6q_sh
+          cat > t6f.sh <<'SH_t6f_sh'
+          export TMPDIR="$PREFIX/tmp" DISPLAY=:0
+          unset LD_LIBRARY_PATH
+          WID=$(xdotool search --onlyvisible --class xev | head -1); xdotool windowfocus "$WID"
+          SH_t6f_sh
+          cat > t6z.sh <<'SH_t6z_sh'
+          grep -E "^(KeyPress|ButtonPress|MotionNotify)|keysym|button " "$HOME/xev6.txt" | head -40 | cut -c1-120
+          for p in $(ps -A | grep -E 'xev' | grep -v grep | awk '{print $1}'); do kill $p 2>/dev/null; done
+          SH_t6z_sh
+          cat > emu6.sh <<'SH_emu6_sh'
+          T=com.termux; P=/data/data/com.termux/files/usr
+          RT="run-as $T env HOME=/data/data/com.termux/files/home PREFIX=$P PATH=$P/bin:/system/bin:/system/xbin LANG=en_US.UTF-8"
+          adb shell am start -n dev.karim.termuxchat/com.termux.x11.MainActivity
+          sleep 4
+          for f in t6a t6m t6p t6q t6f t6z; do adb push $f.sh /data/local/tmp/$f.sh; done; adb shell chmod 755 /data/local/tmp/t6*.sh
+          R() { adb shell "$RT $P/bin/bash /data/local/tmp/$1.sh \"$2\"" 2>&1 | tee -a emu6.txt; }
+          : > emu6.txt
+          R t6a
+          R t6m baseline
+          R t6p; R t6m "programmatic xdotool key h"
+          R t6q; R t6m "programmatic xdotool mouse click"
+          R t6f
+          adb shell input text hello; sleep 2; R t6m "adb input text hello (focus set programmatically)"
+          adb shell input tap 100 80; sleep 1; R t6m "adb input touchscreen tap"
+          adb shell input mouse tap 100 80; sleep 1; R t6m "adb input mouse tap"
+          adb shell input swipe 60 60 160 120 300; sleep 1; R t6m "adb input swipe"
+          adb exec-out screencap -p > emu6-shot.png
+          R t6z
+          SH_emu6_sh
+
       - name: Enable KVM
         if: matrix.abi == 'x86_64'
         continue-on-error: true
@@ -413,6 +477,7 @@ jobs:
             bash emu2.sh
             bash emu3.sh
             bash emu5.sh
+            bash emu6.sh
             bash emu4.sh 2>&1 | tee emu4.txt
 
       - name: Check phase 5 prerequisites (fail visibly if the experiment did not run)
@@ -423,6 +488,15 @@ jobs:
           grep -qE "[1-9][0-9]* xev processes" emu5-a.txt || { echo "phase 5 FAILED: xev did not start"; exit 1; }
           grep -q "T5 xev window event total" emu5-b.txt || { echo "phase 5 FAILED: no totals line"; exit 1; }
           echo "phase 5 prerequisites ok; event totals:"; grep "T5 xev window event total" emu5-b.txt
+
+      - name: Check phase 6 prerequisites
+        if: always() && matrix.abi == 'x86_64'
+        run: |
+          test -s emu6.txt || { echo "phase 6 did not run"; exit 1; }
+          grep -q "T6 xdotool: MISSING" emu6.txt && { echo "phase 6 FAILED: xdotool not installed"; exit 1; }
+          grep -q "T6 xev window id: NONE" emu6.txt && { echo "phase 6 FAILED: no xev window"; exit 1; }
+          grep -q "T6 \[adb input swipe\]" emu6.txt || { echo "phase 6 FAILED: sequence incomplete"; exit 1; }
+          echo "phase 6 prerequisites ok"; grep "T6 \[" emu6.txt
 
       - name: Upload emulator evidence
         if: always() && matrix.abi == 'x86_64'
@@ -441,6 +515,8 @@ jobs:
             emu3-*.png
             emu5-*.txt
             emu5-*.png
+            emu6.txt
+            emu6-shot.png
             emu4.txt
             emu4-shot.png
             emu4-logcat.txt
