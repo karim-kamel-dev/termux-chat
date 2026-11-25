@@ -405,7 +405,9 @@ jobs:
           rm -f "$HOME/xev6.txt"
           nohup xev -geometry 300x200+0+0 > "$HOME/xev6.txt" 2>&1 &
           sleep 3
-          WID=$(xdotool search --onlyvisible --class xev 2>&1 | head -1)
+          WID=$(grep -m1 -oE 'inner window is 0x[0-9a-f]+' "$HOME/xev6.txt" | awk '{print $4}')
+          echo "T6 xev own log head: $(head -c 300 "$HOME/xev6.txt" | tr '\n' ' ')"
+          echo "T6 xdotool search by class: $(xdotool search --class xev 2>&1 | head -3 | tr '\n' ' ')"
           echo "T6 xev window id: ${WID:-NONE}"
           echo "T6 display geometry: $(xdotool getdisplaygeometry 2>&1)"
           xdotool windowfocus "$WID" 2>&1 | head -2
@@ -430,7 +432,7 @@ jobs:
           cat > t6f.sh <<'SH_t6f_sh'
           export TMPDIR="$PREFIX/tmp" DISPLAY=:0
           unset LD_LIBRARY_PATH
-          WID=$(xdotool search --onlyvisible --class xev | head -1); xdotool windowfocus "$WID"
+          WID=$(grep -m1 -oE 'inner window is 0x[0-9a-f]+' "$HOME/xev6.txt" | awk '{print $4}'); xdotool windowfocus "$WID"; echo "T6 focus after refocus: $(xdotool getwindowfocus 2>&1) wanted $WID"
           SH_t6f_sh
           cat > t6z.sh <<'SH_t6z_sh'
           grep -E "^(KeyPress|ButtonPress|MotionNotify)|keysym|button " "$HOME/xev6.txt" | head -40 | cut -c1-120
