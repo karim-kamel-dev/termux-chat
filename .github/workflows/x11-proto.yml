@@ -148,6 +148,7 @@ jobs:
           adb shell mkdir -p /data/local/tmp/xkb
           adb push "$XKB/." /data/local/tmp/xkb/ || echo "DIAG push failed"
           adb shell ls /data/local/tmp/xkb | head -5
+          echo "DIAG device xkb files: $(adb shell find /data/local/tmp/xkb -type f | wc -l) of local $(find $XKB -type f | wc -l)"; adb shell ls /data/local/tmp/xkb/rules | head -5; adb shell ls /data/local/tmp/xkb/symbols | wc -l
           adb shell mkdir -p /data/local/tmp/x11tmp
           adb shell "TMPDIR=/data/local/tmp/x11tmp XKB_CONFIG_ROOT=/data/local/tmp/xkb CLASSPATH=/data/local/tmp/loader.apk nohup app_process -Xnoimage-dex2oat / --nice-name=termux-x11 com.termux.x11.Loader :0 > /data/local/tmp/x11.log 2>&1 &"
           sleep 20
@@ -159,7 +160,9 @@ jobs:
           adb logcat -d > emu-logcat.txt
           adb shell cat /data/local/tmp/x11.log > emu-server.log
           grep -iE "lorie|x11|CmdEntryPoint|Loader|Signature|FATAL" emu-logcat.txt | tail -60
-          tail -40 emu-server.log
+          echo "=== FULL SERVER LOG"; cat emu-server.log
+          echo "=== XKB lines in logcat"; grep -iE "xkb|keymap|virtual core|Server stopped" emu-logcat.txt | head -60
+          echo "=== server process state"; adb shell ps -A | grep -iE "termux-x11|app_process" | head
           SH
 
       - name: Enable KVM
