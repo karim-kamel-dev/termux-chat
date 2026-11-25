@@ -117,3 +117,49 @@ class AgentTest {
         val l = Agent.logText(o); assertTrue(l.startsWith("1. list_dir ok")); assertTrue(l.endsWith("end: done\nfin"))
     }
 }
+
+class LinkEnv(val links: Map<String, String>, val failResolve: Boolean = false) : Agent.Env {
+    val touched = ArrayList<String>()
+    override fun read(path: String): String { touched.add("r:$path"); return "x" }
+    override fun write(path: String, text: String) { touched.add("w:$path") }
+    override fun list(path: String): List<String> { touched.add("l:$path"); return emptyList() }
+    override fun exists(path: String) = false
+    override fun backup(path: String) = "$path.bak"
+    override fun run(command: String) = 0 to ""
+    override fun resolve(path: String): String? {
+        if (failResolve) return null
+        val hit = links.keys.filter { path == it || path.startsWith("$it/") }.maxByOrNull { it.length } ?: return path
+        return links[hit] + path.removePrefix(hit)
+    }
+}
+
+class SymlinkTest {
+    private val s = Agent.Settings(listOf("/home/p"))
+    private fun once(env: Agent.Env, name: String, vararg kv: Pair<String, String>): Agent.Step {
+        val q = ArrayDeque(listOf<Agent.Reply>(Agent.Reply.Tool(name, mapOf(*kv)), Agent.Reply.Final("x")))
+        return Agent.run("t", s, env, { q.removeFirst() }).steps[0]
+    }
+    @Test fun linkOutOfRootDeniedForReadListWrite() {
+        val env = LinkEnv(mapOf("/home/p/out" to "/etc"))
+        for (st in listOf(once(env, "read_file", "path" to "/home/p/out/passwd"), once(env, "list_dir", "path" to "/home/p/out"),
+            once(env, "write_file", "path" to "/home/p/out/new.txt", "content" to "a"), once(env, "write_file", "path" to "/home/p/out/sub/new.txt", "content" to "a"))) {
+            assertFalse(st.ok); assertTrue(st.result.startsWith("denied"))
+        }
+        assertTrue(env.touched.isEmpty())
+    }
+    @Test fun linkInsideRootAllowed() {
+        val env = LinkEnv(mapOf("/home/p/a" to "/home/p/b"))
+        assertTrue(once(env, "read_file", "path" to "/home/p/a/f").ok)
+        assertEquals(listOf("r:/home/p/b/f"), env.touched)
+    }
+    @Test fun failsClosedWhenResolutionFails() {
+        val env = LinkEnv(emptyMap(), failResolve = true)
+        assertFalse(once(env, "read_file", "path" to "/home/p/f").ok)
+        assertTrue(env.touched.isEmpty())
+    }
+    @Test fun rootThatIsItselfALinkStillWorks() {
+        val env = LinkEnv(mapOf("/home/p" to "/real/p"))
+        assertTrue(once(env, "read_file", "path" to "/home/p/f").ok)
+        assertEquals(listOf("r:/real/p/f"), env.touched)
+    }
+}
