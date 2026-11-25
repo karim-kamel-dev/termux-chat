@@ -47,6 +47,8 @@ object Agent {
         /** Copies the file next to itself and returns the backup path. */
         fun backup(path: String): String
         fun run(command: String): Pair<Int, String>
+        /** Real path with symlinks resolved (nearest existing parent for new files), or null if it cannot be resolved. */
+        fun resolve(path: String): String? = path
     }
 
     data class Step(val n: Int, val tool: String, val input: String, val result: String, val ok: Boolean)
@@ -86,25 +88,32 @@ object Agent {
         else -> args["path"].orEmpty()
     }.take(200)
 
+    /** Lexical check, then a symlink-resolved check on the path and on every root. Null = denied (fails closed). Not a sandbox: a race between check and use is possible. */
+    private fun safe(p: String, s: Settings, env: Env): String? {
+        if (!allowed(p, s.roots)) return null
+        val rp = env.resolve(normalize(p)!!) ?: return null
+        val rr = s.roots.mapNotNull { env.resolve(it) }
+        return if (allowed(rp, rr)) rp else null
+    }
+
     private fun exec(tool: String, a: Map<String, String>, s: Settings, env: Env, confirm: (String) -> Boolean): Pair<Boolean, String> {
         fun need(k: String): String? = a[k]?.takeIf { it.isNotEmpty() }
         try {
             when (tool) {
                 "read_file" -> {
                     val p = need("path") ?: return false to "missing argument: path"
-                    if (!allowed(p, s.roots)) return false to "denied: path is outside the allowed folders"
-                    return true to clip(env.read(normalize(p)!!))
+                    val rp = safe(p, s, env) ?: return false to "denied: path is outside the allowed folders or could not be checked"
+                    return true to clip(env.read(rp))
                 }
                 "list_dir" -> {
                     val p = need("path") ?: return false to "missing argument: path"
-                    if (!allowed(p, s.roots)) return false to "denied: path is outside the allowed folders"
-                    return true to clip(env.list(normalize(p)!!).joinToString("\n"))
+                    val rp = safe(p, s, env) ?: return false to "denied: path is outside the allowed folders or could not be checked"
+                    return true to clip(env.list(rp).joinToString("\n"))
                 }
                 "write_file" -> {
                     val p = need("path") ?: return false to "missing argument: path"
                     val c = a["content"] ?: return false to "missing argument: content"
-                    if (!allowed(p, s.roots)) return false to "denied: path is outside the allowed folders"
-                    val np = normalize(p)!!
+                    val np = safe(p, s, env) ?: return false to "denied: path is outside the allowed folders or could not be checked"
                     val bak = if (env.exists(np)) env.backup(np) else null
                     env.write(np, c)
                     return true to "wrote " + c.length + " characters" + (if (bak != null) "; backup: $bak" else "")
