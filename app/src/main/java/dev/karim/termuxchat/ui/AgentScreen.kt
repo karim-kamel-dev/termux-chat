@@ -103,6 +103,23 @@ fun AgentScreen(agent: AgentState) {
         }
         if (agent.running) Text("Stop does not kill a command that is already running in Termux. It only prevents further steps.", style = Mono.copy(color = C.dim, fontSize = 11.sp))
         if (agent.status.isNotEmpty()) Text(agent.status, style = Mono.copy(color = C.dim, fontSize = 12.sp))
+        val sv = agent.saved
+        if (sv != null && !agent.running) {
+            Column(Modifier.fillMaxWidth().border(1.dp, C.accent, RoundedCornerShape(8.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Unfinished run saved on this phone:", style = Mono.copy(color = C.text, fontSize = 12.sp))
+                Text(sv.task, style = Mono.copy(color = C.accent, fontSize = 12.sp))
+                Text(
+                    "It can contain file contents the agent read. Resume continues it only when you tap. " +
+                        (if (sv.unansweredCalls > 0) "A step was interrupted: it may or may not have run and it will NOT be run again, so check first. " else "") +
+                        "Every command still needs its own Yes.",
+                    style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 15.sp),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Btn("Resume") { agent.resume() }
+                    Btn("Delete saved run", danger = true) { agent.discard() }
+                }
+            }
+        }
         val p = agent.pending
         if (p != null) {
             Column(Modifier.fillMaxWidth().border(1.dp, C.bad, RoundedCornerShape(8.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
