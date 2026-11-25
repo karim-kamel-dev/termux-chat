@@ -356,22 +356,23 @@ jobs:
           # raw X input events from the server, independent of window focus, plus a focus-dependent xev window
           export TMPDIR="$PREFIX/tmp" DISPLAY=:0
           export LD_LIBRARY_PATH="$PREFIX/lib"
-          apt-cache search xinput 2>&1 | head -5; apt-cache search xev 2>&1 | head -5
-          apt-get install -y xorg-xinput xorg-xev 2>&1 | tail -4
+          apt-cache search xev 2>&1 | head -5
+          apt-get install -y xorg-xev 2>&1 | tail -4
           unset LD_LIBRARY_PATH
-          for n in xinput xev; do echo "T5 $n: $(command -v $n || echo MISSING)"; done
+          for n in xev; do echo "T5 $n: $(command -v $n || echo MISSING)"; done
           rm -f "$HOME/xi.txt" "$HOME/xev.txt"
-          nohup xinput test-xi2 --root > "$HOME/xi.txt" 2>&1 &
+          nohup xev -root -event keyboard -event mouse > "$HOME/xi.txt" 2>&1 &
           nohup xev -geometry 300x200+0+0 > "$HOME/xev.txt" 2>&1 &
           sleep 4
-          echo "T5 started: $(ps -A 2>/dev/null | grep -E 'xinput|xev' | grep -v grep | wc -l) processes; xi bytes $(wc -c < $HOME/xi.txt), xev bytes $(wc -c < $HOME/xev.txt)"
+          echo "T5 started: $(ps -A 2>/dev/null | grep -E 'xev' | grep -v grep | wc -l) xev processes; root-xev bytes $(wc -c < $HOME/xi.txt), xev bytes $(wc -c < $HOME/xev.txt)"
           SH_t5a_sh
           cat > t5b.sh <<'SH_t5b_sh'
-          echo "T5 xinput raw events (server level):"; grep -E "^EVENT type" "$HOME/xi.txt" | sort | uniq -c
-          echo "T5 xinput sample:"; head -30 "$HOME/xi.txt" | cut -c1-140
+          echo "T5 root-window xev events (all X clients' root; xinput is not packaged in Termux x11-repo):"; grep -E "^(KeyPress|KeyRelease|ButtonPress|ButtonRelease|MotionNotify)" "$HOME/xi.txt" | sort | uniq -c
+          echo "T5 root xev sample:"; head -30 "$HOME/xi.txt" | cut -c1-140
           echo "T5 xev events (window level, needs pointer or focus in the window):"; grep -E "^(KeyPress|KeyRelease|ButtonPress|ButtonRelease|MotionNotify|FocusIn|EnterNotify)" "$HOME/xev.txt" | sort | uniq -c
           echo "T5 xev keys:"; grep -E "keysym" "$HOME/xev.txt" | head -12 | cut -c1-140
-          for p in $(ps -A | grep -E 'xinput|xev' | grep -v grep | awk '{print $1}'); do kill $p 2>/dev/null; done
+          echo "T5 xev window event total: $(grep -cE '^(KeyPress|KeyRelease|ButtonPress|ButtonRelease|MotionNotify|FocusIn|EnterNotify)' "$HOME/xev.txt"); root total: $(grep -cE '^(KeyPress|KeyRelease|ButtonPress|ButtonRelease|MotionNotify)' "$HOME/xi.txt")"
+          for p in $(ps -A | grep -E 'xev' | grep -v grep | awk '{print $1}'); do kill $p 2>/dev/null; done
           SH_t5b_sh
           cat > emu5.sh <<'SH_emu5_sh'
           T=com.termux; P=/data/data/com.termux/files/usr
@@ -413,6 +414,15 @@ jobs:
             bash emu3.sh
             bash emu5.sh
             bash emu4.sh 2>&1 | tee emu4.txt
+
+      - name: Check phase 5 prerequisites (fail visibly if the experiment did not run)
+        if: always() && matrix.abi == 'x86_64'
+        run: |
+          test -s emu5-a.txt || { echo "emu5-a.txt missing: phase 5 did not run"; exit 1; }
+          grep -q "T5 xev: MISSING" emu5-a.txt && { echo "phase 5 FAILED: xev not installed"; exit 1; }
+          grep -qE "[1-9][0-9]* xev processes" emu5-a.txt || { echo "phase 5 FAILED: xev did not start"; exit 1; }
+          grep -q "T5 xev window event total" emu5-b.txt || { echo "phase 5 FAILED: no totals line"; exit 1; }
+          echo "phase 5 prerequisites ok; event totals:"; grep "T5 xev window event total" emu5-b.txt
 
       - name: Upload emulator evidence
         if: always() && matrix.abi == 'x86_64'
