@@ -144,6 +144,7 @@ object Agent {
         val turns = arrayListOf(Turn("system", s.system), Turn("user", task))
         val steps = ArrayList<Step>()
         var bad = 0
+        val seen = HashMap<String, String>()
         while (true) {
             if (stopped()) return Outcome(End.STOPPED, "", steps)
             if (steps.size >= s.maxSteps) return Outcome(End.MAX_STEPS, "", steps)
@@ -169,8 +170,12 @@ object Agent {
                         bad = 0
                         val (ok, res) = exec(r.name, r.args, s, env, confirm)
                         val st = Step(steps.size + 1, r.name, describe(r.name, r.args), res, ok); steps.add(st); onStep(st)
+                        // Engine r2: when the model repeats an identical call and gets an identical result, tell it so in the tool turn only.
+                        val key = r.name + "\u0000" + r.argsJson
+                        val repeated = seen[key] == res
+                        seen[key] = res
                         turns.add(Turn("assistant", "", r.id, r.name, r.argsJson))
-                        turns.add(Turn("tool", res, r.id))
+                        turns.add(Turn("tool", if (repeated) res + "\n(Note: this is the same call with the same result as before. Do something different.)" else res, r.id))
                     }
                 }
             }
