@@ -459,6 +459,70 @@ jobs:
           R t6z
           SH_emu6_sh
 
+      - name: Write phase 7 scripts (no window manager vs openbox, pointer inside the window)
+        if: matrix.abi == 'x86_64'
+        run: |
+          cat > t7i.sh <<'SH_t7i_sh'
+          export TMPDIR="$PREFIX/tmp" DISPLAY=:0
+          export LD_LIBRARY_PATH="$PREFIX/lib"
+          apt-get install -y openbox xdotool xorg-xev 2>&1 | tail -3
+          unset LD_LIBRARY_PATH
+          for n in openbox xdotool xev; do echo "T7 $n: $(command -v $n || echo MISSING)"; done
+          SH_t7i_sh
+          cat > t7s.sh <<'SH_t7s_sh'
+          export TMPDIR="$PREFIX/tmp" DISPLAY=:0
+          unset LD_LIBRARY_PATH
+          ARM="$1"
+          for p in $(ps -A | grep -E 'openbox|xev' | grep -v grep | awk '{print $1}'); do kill $p 2>/dev/null; done
+          sleep 1
+          if [ "$ARM" = wm ]; then nohup openbox > "$HOME/ob.log" 2>&1 & sleep 3; fi
+          echo "T7 [$ARM] openbox processes: $(ps -A | grep -c '[o]penbox')"
+          rm -f "$HOME/xev7.txt"
+          nohup xev -geometry 300x200+10+10 > "$HOME/xev7.txt" 2>&1 &
+          sleep 3
+          WID=$(grep -m1 -oE 'inner window is 0x[0-9a-f]+' "$HOME/xev7.txt" | awk '{print $4}')
+          echo "T7 [$ARM] xev window id: ${WID:-NONE}"
+          echo "$WID" > "$HOME/wid7.txt"
+          xdotool mousemove 100 80; sleep 1
+          if [ "$ARM" = wm ]; then xdotool click 1; sleep 1; else xdotool windowfocus "$WID"; sleep 1; fi
+          echo "T7 [$ARM] focus now: $(xdotool getwindowfocus 2>&1) (wanted $(printf %d "$WID" 2>/dev/null)); pointer: $(xdotool getmouselocation 2>&1)"
+          SH_t7s_sh
+          cat > t7m.sh <<'SH_t7m_sh'
+          export TMPDIR="$PREFIX/tmp" DISPLAY=:0
+          unset LD_LIBRARY_PATH
+          F="$HOME/xev7.txt"
+          echo "T7 [$1] key=$(grep -cE '^Key(Press|Release)' $F) button=$(grep -cE '^Button(Press|Release)' $F) motion=$(grep -cE '^MotionNotify' $F) focusin=$(grep -cE '^FocusIn' $F); focus=$(xdotool getwindowfocus 2>&1); pointer: $(xdotool getmouselocation 2>&1)"
+          SH_t7m_sh
+          cat > t7x.sh <<'SH_t7x_sh'
+          export TMPDIR="$PREFIX/tmp" DISPLAY=:0
+          unset LD_LIBRARY_PATH
+          xdotool key h; sleep 1
+          SH_t7x_sh
+          cat > t7k.sh <<'SH_t7k_sh'
+          grep -E "^(KeyPress|ButtonPress)|keysym" "$HOME/xev7.txt" | head -8 | cut -c1-110
+          for p in $(ps -A | grep -E 'openbox|xev' | grep -v grep | awk '{print $1}'); do kill $p 2>/dev/null; done
+          SH_t7k_sh
+          for f in t7i t7s t7m t7x t7k; do bash -n $f.sh || exit 1; done
+          cat > emu7.sh <<'SH_emu7_sh'
+          T=com.termux; P=/data/data/com.termux/files/usr
+          RT="run-as $T env HOME=/data/data/com.termux/files/home PREFIX=$P PATH=$P/bin:/system/bin:/system/xbin LANG=en_US.UTF-8"
+          adb shell am start -n dev.karim.termuxchat/com.termux.x11.MainActivity
+          sleep 4
+          for f in t7i t7s t7m t7x t7k; do adb push $f.sh /data/local/tmp/$f.sh; done; adb shell chmod 755 /data/local/tmp/t7*.sh
+          R() { adb shell "$RT $P/bin/bash /data/local/tmp/$1.sh \"$2\"" 2>&1 | tee -a emu7.txt; }
+          : > emu7.txt
+          R t7i
+          for ARM in nowm wm; do
+            R t7s $ARM; R t7m "$ARM after setup"
+            R t7x; R t7m "$ARM xdotool key h"
+            adb shell input text hello; sleep 2; R t7m "$ARM adb input text hello"
+            adb shell input mouse tap 100 80; sleep 1; R t7m "$ARM adb input mouse tap"
+            adb shell input tap 100 80; sleep 1; R t7m "$ARM adb input touchscreen tap"
+            adb exec-out screencap -p > emu7-$ARM-shot.png
+            R t7k
+          done
+          SH_emu7_sh
+
       - name: Enable KVM
         if: matrix.abi == 'x86_64'
         continue-on-error: true
@@ -480,6 +544,7 @@ jobs:
             bash emu3.sh
             bash emu5.sh
             bash emu6.sh
+            bash emu7.sh
             bash emu4.sh 2>&1 | tee emu4.txt
 
       - name: Check phase 5 prerequisites (fail visibly if the experiment did not run)
@@ -500,6 +565,16 @@ jobs:
           grep -q "T6 \[adb input swipe\]" emu6.txt || { echo "phase 6 FAILED: sequence incomplete"; exit 1; }
           echo "phase 6 prerequisites ok"; grep "T6 \[" emu6.txt
 
+      - name: Check phase 7 prerequisites
+        if: always() && matrix.abi == 'x86_64'
+        run: |
+          test -s emu7.txt || { echo "phase 7 did not run"; exit 1; }
+          grep -qE "T7 (openbox|xdotool|xev): MISSING" emu7.txt && { echo "phase 7 FAILED: missing package"; exit 1; }
+          grep -q "T7 \\[wm\\] openbox processes: [1-9]" emu7.txt || { echo "phase 7 FAILED: openbox not running"; exit 1; }
+          grep -q "xev window id: NONE" emu7.txt && { echo "phase 7 FAILED: no xev window"; exit 1; }
+          grep -q "T7 \\[wm adb input touchscreen tap\\]" emu7.txt || { echo "phase 7 FAILED: sequence incomplete"; exit 1; }
+          echo "phase 7 prerequisites ok"; grep "T7 \\[" emu7.txt
+
       - name: Upload emulator evidence
         if: always() && matrix.abi == 'x86_64'
         uses: actions/upload-artifact@v4
@@ -518,6 +593,8 @@ jobs:
             emu5-*.txt
             emu5-*.png
             emu6.txt
+            emu7.txt
+            emu7-*.png
             emu6-shot.png
             emu4.txt
             emu4-shot.png
