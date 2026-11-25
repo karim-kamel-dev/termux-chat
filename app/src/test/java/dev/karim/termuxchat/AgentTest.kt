@@ -59,22 +59,26 @@ class AgentTest {
         val o = Agent.run("t", Agent.Settings(roots), env, script(tool("write_file", "path" to "/home/p/../../etc/x", "content" to "z"), Agent.Reply.Final("ok")))
         assertFalse(o.steps[0].ok); assertEquals("secret", env.files["/etc/x"])
     }
-    @Test fun commandsOffByDefault() {
+    @Test fun commandsNeverRunWithoutApproval() {
         val env = FakeEnv()
         val o = Agent.run("t", Agent.Settings(roots), env, script(tool("run_command", "command" to "ls"), Agent.Reply.Final("ok")))
+        assertTrue(env.ran.isEmpty()); assertEquals("declined by the user", o.steps[0].result)
+    }
+    @Test fun commandsOffInSettings() {
+        val env = FakeEnv()
+        val o = Agent.run("t", Agent.Settings(roots, commandsEnabled = false), env, script(tool("run_command", "command" to "ls"), Agent.Reply.Final("ok")), confirm = { true })
         assertTrue(env.ran.isEmpty()); assertTrue(o.steps[0].result.contains("turned off"))
     }
-    @Test fun commandsOnRunSafeOnesAndAskForSensitive() {
+    @Test fun everyCommandAsksAndOnlyApprovedOnesRun() {
         val env = FakeEnv(); val asked = ArrayList<String>()
-        val s = Agent.Settings(roots, commandsEnabled = true)
-        val o = Agent.run("t", s, env, script(tool("run_command", "command" to "ls"), tool("run_command", "command" to "rm -rf x"), tool("run_command", "command" to "git push --force"), Agent.Reply.Final("ok")),
-            confirm = { asked.add(it); it.startsWith("git") })
-        assertEquals(listOf("ls", "git push --force"), env.ran); assertEquals(listOf("rm -rf x", "git push --force"), asked)
+        val o = Agent.run("t", Agent.Settings(roots), env, script(tool("run_command", "command" to "ls"), tool("run_command", "command" to "rm -rf x"), tool("run_command", "command" to "git status"), Agent.Reply.Final("ok")),
+            confirm = { asked.add(it); !it.startsWith("rm") })
+        assertEquals(listOf("ls", "rm -rf x", "git status"), asked); assertEquals(listOf("ls", "git status"), env.ran)
         assertEquals("declined by the user", o.steps[1].result)
     }
     @Test fun failedCommandMarkedNotOk() {
         val env = FakeEnv(cmdOut = 2 to "boom")
-        val o = Agent.run("t", Agent.Settings(roots, commandsEnabled = true), env, script(tool("run_command", "command" to "false"), Agent.Reply.Final("ok")))
+        val o = Agent.run("t", Agent.Settings(roots), env, script(tool("run_command", "command" to "false"), Agent.Reply.Final("ok")), confirm = { true })
         assertFalse(o.steps[0].ok); assertTrue(o.steps[0].result.startsWith("exit 2"))
     }
     @Test fun maxStepsStops() {
