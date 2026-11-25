@@ -132,9 +132,12 @@ jobs:
         run: |
           cat > emu.sh <<'SH'
           APK=app/build/outputs/apk/debug/app-debug.apk
-          XKB=$(find xkbroot -type d -path '*share/X11/xkb' | head -1)
+          echo "pwd=$(pwd)"; ls xkbroot | head; ls -d xkbroot/data/data/com.termux/files/usr/share/X11/xkb
+          XKB="$(pwd)/xkbroot/data/data/com.termux/files/usr/share/X11/xkb"
           echo "XKB=$XKB"
           adb wait-for-device
+          until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 2; done
+          sleep 5
           adb install -r "$APK"
           adb shell pm path dev.karim.termuxchat
           adb shell dumpsys package dev.karim.termuxchat | grep -iE "com.termux.x11.MainActivity|LorieApp" | head -10
