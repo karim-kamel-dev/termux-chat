@@ -53,7 +53,7 @@ fun AgentScreen(agent: AgentState) {
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Agent", style = Mono.copy(color = C.accent, fontSize = 15.sp))
         Text(
-            "Model: Groq online (task-relevant file contents are sent there). Files and commands run in Termux on this phone. A command runs only after you tap Yes.",
+            "Model: Groq online (task-relevant file contents are sent there). File tools stay in the Termux home folder (links are checked, but this is not a sandbox). A command runs only after you tap Yes, and then it is NOT limited to any folder.",
             style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 15.sp),
         )
         Text(
@@ -101,6 +101,7 @@ fun AgentScreen(agent: AgentState) {
                 }
             }
         }
+        if (agent.running) Text("Stop does not kill a command that is already running in Termux. It only prevents further steps.", style = Mono.copy(color = C.dim, fontSize = 11.sp))
         if (agent.status.isNotEmpty()) Text(agent.status, style = Mono.copy(color = C.dim, fontSize = 12.sp))
         val p = agent.pending
         if (p != null) {
@@ -119,7 +120,7 @@ fun AgentScreen(agent: AgentState) {
                 BasicTextField(value = input, onValueChange = { input = it }, textStyle = Mono.copy(color = C.text, fontSize = 13.sp),
                     cursorBrush = SolidColor(C.accent), modifier = Modifier.fillMaxWidth())
             }
-            if (agent.running) Btn("Stop", danger = true) { agent.stopRun() }
+            if (agent.running) Btn("Stop after this step", danger = true) { agent.stopRun() }
             else Btn("Run", enabled = input.isNotBlank()) { agent.start(input) }
         }
     }
