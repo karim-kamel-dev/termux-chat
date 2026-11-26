@@ -19,7 +19,7 @@ object Tasks {
             val start = parts[1]; val raw = parts[2]
             if (pid <= 1 || start.isBlank() || raw.isBlank() || raw.contains("TC_TASKS_LIST") || raw.startsWith("com.termux")) null else Proc(pid, start, raw)
         }
-        return list.sortedWith(compareBy({ !it.cmd.contains("llama-server") }, { it.pid })).take(40)
+        return list.sortedWith(compareBy({ !it.cmd.contains("llama-server") }, { it.pid })).take(200)
     }
 
     /** Asks one process to stop, but only if its command line still is exactly what the user saw. Never touches anything else. */
