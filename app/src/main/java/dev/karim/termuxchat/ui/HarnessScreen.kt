@@ -90,7 +90,7 @@ class HarnessHolder {
         w.setBackgroundColor(0xFF000000.toInt())
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
-        cm.setAcceptThirdPartyCookie(w, false)
+        cm.setAcceptThirdPartyCookies(w, false)
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                 !HarnessGuard.allowedNavigation(request.url.toString())
