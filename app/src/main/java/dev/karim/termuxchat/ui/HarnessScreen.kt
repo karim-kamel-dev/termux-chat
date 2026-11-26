@@ -1,20 +1,10 @@
 package dev.karim.termuxchat.ui
 
-import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Bitmap
-import android.view.ViewGroup
-import android.webkit.ConsoleMessage
-import android.webkit.CookieManager
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,7 +30,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 
 /**
  * Rules for what the Harness page may open. Pure, so it is unit tested.
@@ -70,93 +59,34 @@ object HarnessGuard {
     }
 }
 
+
 /**
- * Keeps the one WebView alive while the user switches tabs, so the Harness connection is not dropped. Nothing here is persisted:
- * the link is held only inside the WebView and is cleared by close().
+ * The Harness tab only hands the link to the phone's browser. Nothing is shown inside the app and nothing is kept:
+ * the box is cleared when you tap Open, and only host and port are shown back (the link carries a login token).
  */
 class HarnessHolder {
-    var web: WebView? = null
-    var label by mutableStateOf<String?>(null)
     var status by mutableStateOf("")
-    var diag by mutableStateOf("")
-    var engine by mutableStateOf("")
 
-    /** Short note about a page problem, safe to show on screen: no query strings, no tokens, capped length. */
-    private fun report(note: String) {
-        val clean = note
-            .replace(Regex("(?i)token=[^&\\s\"']+"), "token=...")
-            .replace(Regex("\\?[^\\s\"']*"), "")
-            .take(180)
-        if (diag.length < 500) diag = (if (diag.isEmpty()) "" else "$diag\n") + clean
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    fun open(ctx: Context, t: HarnessGuard.Target) {
-        close()
-        val w = WebView(ctx)
-        w.settings.javaScriptEnabled = true
-        w.settings.domStorageEnabled = true
-        w.settings.allowFileAccess = false
-        w.settings.allowContentAccess = false
-        w.settings.setSupportMultipleWindows(false)
-        w.settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        w.setBackgroundColor(0xFF000000.toInt())
-        val cm = CookieManager.getInstance()
-        cm.setAcceptCookie(true)
-        cm.setAcceptThirdPartyCookies(w, false)
-        engine = try {
-            val ua = WebSettings.getDefaultUserAgent(ctx)
-            "WebView " + (Regex("Chrome/([0-9.]+)").find(ua)?.groupValues?.get(1) ?: ua.take(40))
-        } catch (e: Exception) { "WebView version unknown" }
-        w.webChromeClient = object : WebChromeClient() {
-            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR || m.messageLevel() == ConsoleMessage.MessageLevel.WARNING) {
-                    report("page " + m.messageLevel().name.lowercase() + ": " + m.message() + " (line " + m.lineNumber() + ")")
-                }
-                return true
+    /** Opens the link in Chrome, or in any browser if Chrome is missing. Returns true when a browser took it. */
+    fun open(ctx: Context, t: HarnessGuard.Target): Boolean {
+        val base = Intent(Intent.ACTION_VIEW, Uri.parse(t.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            ctx.startActivity(Intent(base).setPackage("com.android.chrome"))
+            status = "Sent to Chrome: " + t.label
+            true
+        } catch (e: ActivityNotFoundException) {
+            try {
+                ctx.startActivity(base)
+                status = "Sent to your browser: " + t.label
+                true
+            } catch (e2: Exception) {
+                status = "No browser could open it."
+                false
             }
+        } catch (e: Exception) {
+            status = "Could not open the browser."
+            false
         }
-        w.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                !HarnessGuard.allowedNavigation(request.url.toString())
-
-            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { status = "Loading..." }
-            override fun onPageFinished(view: WebView, url: String?) { if (status == "Loading...") status = "Loaded" }
-            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) status = "Could not reach the page (code " + error.errorCode + ")"
-                else report("failed to load " + (request.url.path ?: "?") + " (code " + error.errorCode + ")")
-            }
-            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-                if (request.isForMainFrame) status = "The server answered " + errorResponse.statusCode
-                else report("server answered " + errorResponse.statusCode + " for " + (request.url.path ?: "?"))
-            }
-        }
-        web = w
-        label = t.label
-        status = "Loading..."
-        diag = ""
-        w.loadUrl(t.url)
-    }
-
-    fun reload() { web?.reload() }
-
-    /** Forget the page, its history, cache and cookies, then free the WebView. */
-    fun close() {
-        val w = web
-        if (w != null) {
-            w.stopLoading()
-            w.loadUrl("about:blank")
-            w.clearHistory()
-            w.clearCache(true)
-            (w.parent as? ViewGroup)?.removeView(w)
-            w.destroy()
-        }
-        CookieManager.getInstance().removeAllCookies(null)
-        web = null
-        label = null
-        status = ""
-        diag = ""
-        engine = ""
     }
 }
 
@@ -165,57 +95,40 @@ fun HarnessScreen(h: HarnessHolder) {
     val ctx = LocalContext.current
     var field by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
-    val w = h.web
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (w == null) {
-            Text("DeepSeek Harness", style = Mono.copy(color = C.accent, fontSize = 16.sp))
-            Text(
-                "Start the Harness server in Termux yourself. Copy the link it prints and paste it here. It must start with http://127.0.0.1 and it only opens on this phone.",
-                style = Mono.copy(color = C.dim, fontSize = 12.sp, lineHeight = 16.sp),
-            )
-            Row(Modifier.fillMaxWidth().border(1.dp, C.line, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    if (field.isEmpty()) Text("paste link here", style = Mono.copy(color = C.dim, fontSize = 13.sp))
-                    BasicTextField(
-                        value = field,
-                        onValueChange = { field = it; note = "" },
-                        singleLine = true,
-                        textStyle = Mono.copy(fontSize = 13.sp),
-                        cursorBrush = SolidColor(C.accent),
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                    )
-                }
-                Text("Paste", style = Mono.copy(color = C.accent, fontSize = 13.sp), modifier = Modifier.clickable {
-                    val cb = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    val t = cb.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
-                    if (t.isNotBlank()) { field = t.trim(); note = "" } else note = "The clipboard is empty."
-                }.padding(8.dp))
-            }
-            Text("The link is hidden while you type, the app does not save it, and the box is cleared when you tap Open. The page itself keeps it in its own history until you tap Close.", style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
-            Text("Open", style = Mono.copy(color = if (field.isNotBlank()) C.accent else C.dim, fontSize = 14.sp),
-                modifier = Modifier.clickable(enabled = field.isNotBlank()) {
-                    val t = HarnessGuard.parse(field)
-                    if (t == null) note = "That is not a link to this phone. It must look like http://127.0.0.1:8080/..."
-                    else { field = ""; note = ""; h.open(ctx, t) }
-                }.padding(vertical = 8.dp))
-            if (note.isNotBlank()) Text(note, style = Mono.copy(color = C.bad, fontSize = 12.sp))
-        } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("\u25CF " + (h.label ?: "") + "  " + h.status, style = Mono.copy(color = C.accent, fontSize = 11.sp), modifier = Modifier.weight(1f))
-                Text("Reload", style = Mono.copy(color = C.accent, fontSize = 12.sp), modifier = Modifier.clickable { h.reload() }.padding(8.dp))
-                Text("Close", style = Mono.copy(color = C.bad, fontSize = 12.sp), modifier = Modifier.clickable { h.close() }.padding(8.dp))
-            }
-            if (h.engine.isNotBlank()) Text(h.engine, style = Mono.copy(color = C.dim, fontSize = 10.sp))
-            if (h.diag.isNotBlank()) Text(h.diag, style = Mono.copy(color = C.bad, fontSize = 10.sp, lineHeight = 13.sp))
-            BackHandler(enabled = w.canGoBack()) { w.goBack() }
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { (w.parent as? ViewGroup)?.removeView(w); w },
+        Text("DeepSeek Harness", style = Mono.copy(color = C.accent, fontSize = 16.sp))
+        Text(
+            "Start the Harness server in Termux (Termux tab, Quick commands). Copy the link it prints and paste it here. It must start with http://127.0.0.1 and it opens in your phone's browser.",
+            style = Mono.copy(color = C.dim, fontSize = 12.sp, lineHeight = 16.sp),
+        )
+        Row(Modifier.fillMaxWidth().border(1.dp, C.line, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                if (field.isEmpty()) Text("paste link here", style = Mono.copy(color = C.dim, fontSize = 13.sp))
+                BasicTextField(
+                    value = field,
+                    onValueChange = { field = it; note = "" },
+                    singleLine = true,
+                    textStyle = Mono.copy(fontSize = 13.sp),
+                    cursorBrush = SolidColor(C.accent),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
                 )
             }
+            Text("Paste", style = Mono.copy(color = C.accent, fontSize = 13.sp), modifier = Modifier.clickable {
+                val cb = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val t = cb.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+                if (t.isNotBlank()) { field = t.trim(); note = "" } else note = "The clipboard is empty."
+            }.padding(8.dp))
         }
+        Text("The link is hidden while you type, and the app does not save it. The box is cleared when you tap Open.", style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+        Text("Open", style = Mono.copy(color = if (field.isNotBlank()) C.accent else C.dim, fontSize = 14.sp),
+            modifier = Modifier.clickable(enabled = field.isNotBlank()) {
+                val t = HarnessGuard.parse(field)
+                if (t == null) note = "That is not a link to this phone. It must look like http://127.0.0.1:8080/..."
+                else { field = ""; note = ""; h.open(ctx, t) }
+            }.padding(vertical = 8.dp))
+        if (note.isNotBlank()) Text(note, style = Mono.copy(color = C.bad, fontSize = 12.sp))
+        if (h.status.isNotBlank() && note.isBlank()) Text(h.status, style = Mono.copy(color = C.accent, fontSize = 12.sp))
     }
 }
