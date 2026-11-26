@@ -5,7 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -76,6 +78,17 @@ class HarnessHolder {
     var web: WebView? = null
     var label by mutableStateOf<String?>(null)
     var status by mutableStateOf("")
+    var diag by mutableStateOf("")
+    var engine by mutableStateOf("")
+
+    /** Short note about a page problem, safe to show on screen: no query strings, no tokens, capped length. */
+    private fun report(note: String) {
+        val clean = note
+            .replace(Regex("(?i)token=[^&\\s\"']+"), "token=...")
+            .replace(Regex("\\?[^\\s\"']*"), "")
+            .take(180)
+        if (diag.length < 500) diag = (if (diag.isEmpty()) "" else "$diag\n") + clean
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     fun open(ctx: Context, t: HarnessGuard.Target) {
@@ -91,6 +104,18 @@ class HarnessHolder {
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(w, false)
+        engine = try {
+            val ua = WebSettings.getDefaultUserAgent(ctx)
+            "WebView " + (Regex("Chrome/([0-9.]+)").find(ua)?.groupValues?.get(1) ?: ua.take(40))
+        } catch (e: Exception) { "WebView version unknown" }
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR || m.messageLevel() == ConsoleMessage.MessageLevel.WARNING) {
+                    report("page " + m.messageLevel().name.lowercase() + ": " + m.message() + " (line " + m.lineNumber() + ")")
+                }
+                return true
+            }
+        }
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                 !HarnessGuard.allowedNavigation(request.url.toString())
@@ -99,14 +124,17 @@ class HarnessHolder {
             override fun onPageFinished(view: WebView, url: String?) { if (status == "Loading...") status = "Loaded" }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) status = "Could not reach the page (code " + error.errorCode + ")"
+                else report("failed to load " + (request.url.path ?: "?") + " (code " + error.errorCode + ")")
             }
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
                 if (request.isForMainFrame) status = "The server answered " + errorResponse.statusCode
+                else report("server answered " + errorResponse.statusCode + " for " + (request.url.path ?: "?"))
             }
         }
         web = w
         label = t.label
         status = "Loading..."
+        diag = ""
         w.loadUrl(t.url)
     }
 
@@ -127,6 +155,8 @@ class HarnessHolder {
         web = null
         label = null
         status = ""
+        diag = ""
+        engine = ""
     }
 }
 
@@ -177,6 +207,8 @@ fun HarnessScreen(h: HarnessHolder) {
                 Text("Reload", style = Mono.copy(color = C.accent, fontSize = 12.sp), modifier = Modifier.clickable { h.reload() }.padding(8.dp))
                 Text("Close", style = Mono.copy(color = C.bad, fontSize = 12.sp), modifier = Modifier.clickable { h.close() }.padding(8.dp))
             }
+            if (h.engine.isNotBlank()) Text(h.engine, style = Mono.copy(color = C.dim, fontSize = 10.sp))
+            if (h.diag.isNotBlank()) Text(h.diag, style = Mono.copy(color = C.bad, fontSize = 10.sp, lineHeight = 13.sp))
             BackHandler(enabled = w.canGoBack()) { w.goBack() }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 AndroidView(
