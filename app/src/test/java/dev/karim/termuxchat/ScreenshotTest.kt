@@ -236,8 +236,11 @@ class ScreenshotTest {
         rule.mainClock.autoAdvance = false
         rule.setContent { TermuxChatTheme { dev.karim.termuxchat.ui.Root(state(), ai, {}, dev.karim.termuxchat.ui.Page.AI) } }
         rule.mainClock.advanceTimeBy(300); shot("ai_free")
-        rule.onNodeWithText("Linux").performClick()
-        rule.mainClock.advanceTimeBy(300); shot("linux_page")
+        // The Linux tab is hidden; Linux status now lives in the Termux tab's Quick commands panel.
+        rule.onNodeWithText("Termux").performClick()
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Quick commands (show)").performClick()
+        rule.mainClock.advanceTimeBy(300); shot("linux_status_block")
     }
 
     @Test fun linuxChecked() {
