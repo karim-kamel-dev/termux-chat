@@ -50,7 +50,7 @@ fun Root(chat: ChatState, ai: AiState, onRequestPermission: () -> Unit, initial:
     val harness = remember { HarnessHolder() }
     Column(Modifier.fillMaxSize().background(C.bg).systemBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Page.values().forEach { p ->
+            Page.values().filter { it != Page.LINUX }.forEach { p ->
                 val sel = p == page
                 Text(
                     p.label,
@@ -69,7 +69,7 @@ fun Root(chat: ChatState, ai: AiState, onRequestPermission: () -> Unit, initial:
                             Text("Tasks", style = Mono.copy(color = C.accent, fontSize = 12.sp),
                                 modifier = Modifier.clickable { showTasks = !showTasks; if (showTasks) chat.listTasks() }.padding(horizontal = 14.dp, vertical = 6.dp))
                         }
-                        QuickCommands(chat) { showTasks = true; chat.listTasks() }
+                        QuickCommands(chat, ai) { showTasks = true; chat.listTasks() }
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             if (showTasks) TasksPanel(chat) { showTasks = false } else ChatScreen(chat, onRequestPermission)
                         }
@@ -454,12 +454,12 @@ private class Quick(val label: String, val confirm: Boolean, val note: String, v
  * Nothing here deletes or resets anything. Not yet tried on his phone.
  */
 @Composable
-private fun QuickCommands(chat: ChatState, onTasks: () -> Unit) {
+private fun QuickCommands(chat: ChatState, ai: AiState, onTasks: () -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Int?>(null) }
     var sent by remember { mutableStateOf("") }
     val items = listOf(
-        Quick("Start Harness server", false, "Opens a Termux session that starts the server. The link it prints shows there; copy it to the Harness tab.") { chat.run(RunRequest(HARNESS_START, true)) },
+        Quick("Start Harness server", false, "Opens a Termux session that starts the server. The link it prints shows there; copy it to the Harness tab, paste it and tap Open.") { chat.run(RunRequest(HARNESS_START, true)) },
         Quick("Stop Harness server", false, "Opens the task list. Tap Stop next to the proot-distro line that runs dsh.") { onTasks() },
         Quick("Enter Ubuntu", false, "Opens an Ubuntu shell in a Termux session.") { chat.run(RunRequest(LinuxDesk.loginCommand("ubuntu"), true)) },
         Quick("Update Termux packages", true, "Runs pkg update and upgrade in a Termux session.") { chat.run(RunRequest("pkg update -y && pkg upgrade -y", true)) },
@@ -473,6 +473,15 @@ private fun QuickCommands(chat: ChatState, onTasks: () -> Unit) {
             modifier = Modifier.clickable { open = !open; confirm = null; sent = "" }.padding(vertical = 4.dp))
         if (open) {
             Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth().border(1.dp, C.line, RoundedCornerShape(12.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Linux status", style = Mono.copy(color = C.text, fontSize = 13.sp))
+                val found = Linux.distros(ai.linuxInfo)
+                val roots = Linux.roots(ai.linuxInfo)
+                Text(if (ai.linuxInfo == null) "Not checked yet." else if (found.isNotEmpty()) "Found: " + found.joinToString { it.first } else "Nothing found. " + (if (roots.isEmpty()) "None of the 3 proot-distro folders exist, or the check printed nothing." else "Folders that exist: " + roots.joinToString() + ", but no system inside."), style = Mono.copy(color = C.dim, fontSize = 11.sp, lineHeight = 14.sp))
+                if (ai.linuxNote.isNotBlank()) Text(ai.linuxNote, style = Mono.copy(color = C.bad, fontSize = 11.sp, lineHeight = 14.sp))
+                if (ai.linuxRaw.isNotBlank()) Text(ai.linuxRaw, style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+                SmallButton(if (ai.linuxBusy) "Checking..." else "Check Linux", !ai.linuxBusy) { ai.checkLinux() }
+            }
                 items.forEachIndexed { i, q ->
                     Column(Modifier.fillMaxWidth().border(1.dp, C.line, RoundedCornerShape(12.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(q.label, style = Mono.copy(color = C.text, fontSize = 13.sp))
