@@ -69,6 +69,7 @@ fun Root(chat: ChatState, ai: AiState, onRequestPermission: () -> Unit, initial:
                             Text("Tasks", style = Mono.copy(color = C.accent, fontSize = 12.sp),
                                 modifier = Modifier.clickable { showTasks = !showTasks; if (showTasks) chat.listTasks() }.padding(horizontal = 14.dp, vertical = 6.dp))
                         }
+                        QuickCommands(chat) { showTasks = true; chat.listTasks() }
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             if (showTasks) TasksPanel(chat) { showTasks = false } else ChatScreen(chat, onRequestPermission)
                         }
@@ -439,6 +440,54 @@ fun AiScreen(ai: AiState, chat: ChatState? = null) {
             }
             if (ai.generating) SmallButton("Stop reply") { ai.stopReply() }
             else SmallButton("Send", ready && input.isNotBlank()) { ai.send(input); input = "" }
+        }
+    }
+}
+
+private const val HARNESS_START = """proot-distro login --isolated ubuntu -- env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin bash -c 'cd /root/ws && if node -e "require(\"net\").connect(8080,\"127.0.0.1\").on(\"connect\",()=>process.exit(0)).on(\"error\",()=>process.exit(1))"; then echo "PORT 8080 BUSY: an earlier test may still be running. Wait 2 minutes and run this again."; else exec dsh --profile web --no-open --host 127.0.0.1 --port 8080; fi'"""
+
+private class Quick(val label: String, val confirm: Boolean, val note: String, val act: () -> Unit)
+
+/**
+ * Ready-made buttons for the commands Karim runs by hand. Each runs only when tapped; the ones that change things ask first.
+ * Commands that keep running or ask questions open a Termux session, so progress and any link show there.
+ * Nothing here deletes or resets anything. Not yet tried on his phone.
+ */
+@Composable
+private fun QuickCommands(chat: ChatState, onTasks: () -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<Int?>(null) }
+    var sent by remember { mutableStateOf("") }
+    val items = listOf(
+        Quick("Start Harness server", false, "Opens a Termux session that starts the server. The link it prints shows there; copy it to the Harness tab.") { chat.run(RunRequest(HARNESS_START, true)) },
+        Quick("Stop Harness server", false, "Opens the task list. Tap Stop next to the proot-distro line that runs dsh.") { onTasks() },
+        Quick("Enter Ubuntu", false, "Opens an Ubuntu shell in a Termux session.") { chat.run(RunRequest(LinuxDesk.loginCommand("ubuntu"), true)) },
+        Quick("Update Termux packages", true, "Runs pkg update and upgrade in a Termux session.") { chat.run(RunRequest("pkg update -y && pkg upgrade -y", true)) },
+        Quick("Update Ubuntu packages", true, "Runs apt update and upgrade inside Ubuntu, in a Termux session.") { chat.run(RunRequest(LinuxDesk.inUbuntu("ubuntu", "apt update && apt upgrade -y"), true)) },
+        Quick("Update Harness", true, "Installs the pinned Harness version 0.2.2-rc.5 inside Ubuntu, in a Termux session.") { chat.run(RunRequest(LinuxDesk.inUbuntu("ubuntu", "npm install -g @deepseek-ai/dsh@0.2.2-rc.5"), true)) },
+        Quick("Show running tasks", false, "Opens the task list.") { onTasks() },
+        Quick("Check status", false, "Read-only: lists installed systems and the CPU type. The answer shows in this chat.") { chat.run(RunRequest("proot-distro list; uname -m", false)) },
+    )
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(if (open) "Quick commands (hide)" else "Quick commands (show)", style = Mono.copy(color = C.accent, fontSize = 12.sp),
+            modifier = Modifier.clickable { open = !open; confirm = null; sent = "" }.padding(vertical = 4.dp))
+        if (open) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items.forEachIndexed { i, q ->
+                    Column(Modifier.fillMaxWidth().border(1.dp, C.line, RoundedCornerShape(12.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(q.label, style = Mono.copy(color = C.text, fontSize = 13.sp))
+                        Text(q.note, style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+                        if (confirm == i) {
+                            Text("This changes software. Run it?", style = Mono.copy(color = C.text, fontSize = 11.sp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SmallButton("Yes, run") { q.act(); confirm = null; sent = q.label + ": sent." }
+                                SmallButton("Cancel") { confirm = null }
+                            }
+                        } else SmallButton("Run") { if (q.confirm) confirm = i else { q.act(); sent = q.label + ": sent." } }
+                    }
+                }
+            }
+            if (sent.isNotBlank()) Text(sent, style = Mono.copy(color = C.accent, fontSize = 11.sp))
         }
     }
 }
