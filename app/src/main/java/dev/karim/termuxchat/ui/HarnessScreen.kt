@@ -153,7 +153,7 @@ fun HarnessScreen(h: HarnessHolder) {
                         textStyle = Mono.copy(fontSize = 13.sp),
                         cursorBrush = SolidColor(C.accent),
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false),
                         modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
                     )
                 }
@@ -163,7 +163,7 @@ fun HarnessScreen(h: HarnessHolder) {
                     if (t.isNotBlank()) { field = t.trim(); note = "" } else note = "The clipboard is empty."
                 }.padding(8.dp))
             }
-            Text("The link is hidden while you type and is not saved. It is cleared when you tap Open.", style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+            Text("The link is hidden while you type, the app does not save it, and the box is cleared when you tap Open. The page itself keeps it in its own history until you tap Close.", style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
             Text("Open", style = Mono.copy(color = if (field.isNotBlank()) C.accent else C.dim, fontSize = 14.sp),
                 modifier = Modifier.clickable(enabled = field.isNotBlank()) {
                     val t = HarnessGuard.parse(field)
