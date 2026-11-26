@@ -159,18 +159,34 @@ private fun TasksPanel(chat: ChatState, onClose: () -> Unit) {
 @Composable
 fun LinuxScreen(ai: AiState, chat: ChatState) {
     val info = ai.linuxInfo
-    val name = LinuxDesk.ubuntuName(info)
+    val found = dev.karim.termuxchat.core.Linux.distros(info)
+    var pick by rememberSaveable { mutableStateOf<String?>(null) }
+    val name = pick?.takeIf { p -> found.any { it.first == p } } ?: LinuxDesk.ubuntuName(info) ?: found.firstOrNull()?.first
     val ready = name != null
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var sent by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().border(1.dp, C.line, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text((if (ready) "\u25CF " else "\u25CB ") + LinuxDesk.status(info), style = Mono.copy(color = if (ready) C.accent else C.dim, fontSize = 13.sp, lineHeight = 17.sp), modifier = Modifier.weight(1f))
-            Text(if (ai.linuxBusy) "Checking..." else "Check", style = Mono.copy(color = if (ai.linuxBusy) C.dim else C.accent, fontSize = 13.sp),
+            Text((if (ready) "\u25CF " else "\u25CB ") + (if (found.isNotEmpty() && LinuxDesk.ubuntuName(info) == null) "Linux: " + found.size + " found. Opening: " + name else LinuxDesk.status(info)), style = Mono.copy(color = if (ready) C.accent else C.dim, fontSize = 13.sp, lineHeight = 17.sp), modifier = Modifier.weight(1f))
+            Text(if (ai.linuxBusy) "Checking..." else "Rescan", style = Mono.copy(color = if (ai.linuxBusy) C.dim else C.accent, fontSize = 13.sp),
                 modifier = Modifier.clickable(enabled = !ai.linuxBusy) { ai.checkLinux() }.padding(8.dp))
         }
         if (ai.linuxNote.isNotBlank()) Text(ai.linuxNote, style = Mono.copy(color = C.dim, fontSize = 12.sp))
+        if (info != null) {
+            val roots = dev.karim.termuxchat.core.Linux.roots(info)
+            Text("Looked in: " + (if (roots.isEmpty()) "no proot-distro folder found at the usual places" else roots.joinToString(", ")), style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+        }
+        if (found.isNotEmpty()) {
+            Text("Installed systems. Tap one to use it:", style = Mono.copy(color = C.text, fontSize = 12.sp))
+            found.forEach { (n, path) ->
+                Column(Modifier.fillMaxWidth().border(1.dp, if (n == name) C.accent else C.line, RoundedCornerShape(12.dp))
+                    .clickable { pick = n; open = null; confirm = null; sent = "" }.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Text((if (n == name) "\u25CF " else "\u25CB ") + n, style = Mono.copy(color = if (n == name) C.accent else C.text, fontSize = 13.sp))
+                    Text(path, style = Mono.copy(color = C.dim, fontSize = 10.sp, lineHeight = 13.sp))
+                }
+            }
+        }
         val cur = open?.let { LinuxDesk.tile(it) }
         if (cur == null) {
             LinuxDesk.tiles.chunked(3).forEach { row ->
