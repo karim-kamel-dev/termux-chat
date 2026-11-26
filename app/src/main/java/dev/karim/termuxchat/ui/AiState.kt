@@ -93,13 +93,26 @@ class AiState(app: Application, private val chatFn: (List<Ai.Msg>, Ai.Settings, 
     var linuxNote by mutableStateOf("")
     var linuxBusy by mutableStateOf(false)
         private set
+    var linuxRaw by mutableStateOf("")
+    private var linuxJob: Job? = null
     private val linuxIds = HashSet<String>()
     /** Read-only readiness check for Ubuntu. Installs, downloads and changes nothing. */
     fun checkLinux() {
         if (linuxBusy) return
         linuxNote = "Checking..."
+        linuxRaw = ""
         when (val d = TermuxRunner.run(getApplication(), Linux.checkScript(), false, Session.HOME, logged = false)) {
-            is Dispatch.Sent -> { linuxIds.add(d.executionId); linuxBusy = true }
+            is Dispatch.Sent -> {
+                linuxIds.add(d.executionId); linuxBusy = true
+                linuxJob?.cancel()
+                linuxJob = viewModelScope.launch {
+                    delay(20000)
+                    if (linuxBusy) {
+                        linuxIds.clear(); linuxBusy = false
+                        linuxNote = "No reply from Termux after 20 seconds. The command was sent but nothing came back."
+                    }
+                }
+            }
             is Dispatch.Failed -> linuxNote = d.detail
         }
     }
@@ -113,6 +126,8 @@ class AiState(app: Application, private val chatFn: (List<Ai.Msg>, Ai.Settings, 
                 if (linuxIds.remove(r.executionId)) {
                     val (out, _) = Session.split(r.stdout)
                     val m = Linux.parse(out)
+                    linuxRaw = "output:\n" + out.trim().take(900) + "\nerrors:\n" + r.stderr.trim().take(400) + (r.error?.let { "\nfailure: $it" } ?: "")
+                    linuxJob?.cancel()
                     linuxInfo = m; linuxBusy = false
                     linuxNote = r.error ?: if (m.isEmpty()) "The check printed nothing." + (if (r.stderr.isNotBlank()) " " + r.stderr.take(200) else "") else ""
                     return@collect
